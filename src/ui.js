@@ -1,5 +1,6 @@
 import { at, tc, clamp, visibleScenes } from './model.js'
 import { mediaURL } from './render.js'
+import { component } from './components.js'
 export const $ = (s) => document.querySelector(s)
 export const esc = (s) =>
   String(s ?? '').replace(
@@ -27,6 +28,7 @@ export const names = {
   arrow: '箭头',
   rect: '矩形',
   ellipse: '椭圆',
+  code: '代码组件',
 }
 export const icons = {
   video: 'film',
@@ -35,6 +37,7 @@ export const icons = {
   arrow: 'move-up-right',
   rect: 'square',
   ellipse: 'circle',
+  code: 'code',
 }
 export function decorate() {
   document.querySelectorAll('[data-i]').forEach((el) => (el.outerHTML = icon(el.dataset.i)))
@@ -193,6 +196,47 @@ const color = (key, label, val) =>
   '">' +
   label +
   '</label>'
+// A code layer's fields come from its module's `params`; values live in layer.props.
+const field = (key, label, control) =>
+  '<label class="field"><span>' + esc(label) + '</span>' + control + '</label>'
+function componentGroup(l, project) {
+  const entry = component(l.src)
+  const params = entry?.mod?.params || {}
+  const value = (k) => l.props?.[k] ?? params[k].default
+  const input = (k, spec) => {
+    const key = 'param:' + k,
+      label = spec.label || k,
+      v = value(k)
+    if (spec.type === 'number')
+      return num(key, label, v ?? 0, spec.min ?? -1e6, spec.max ?? 1e6, spec.step ?? 'any', spec.unit || '')
+    if (spec.type === 'color') return color(key, label, v || '#ffffff')
+    if (spec.type === 'select') return field(key, label, dropdown(key, v, spec.options.map((o) => [o, o])))
+    if (spec.type === 'boolean')
+      return field(key, label, dropdown(key, String(!!v), [['true', '开'], ['false', '关']]))
+    const text = Array.isArray(v) ? v.join(', ') : v ?? ''
+    return field(key, label, '<input data-prop="' + key + '" spellcheck="false" value="' + esc(text) + '">')
+  }
+  const a = l.file && project.library.find((x) => x.file === l.file)
+  return group(
+    '组件',
+    '<div class="source">' +
+      esc(l.src) +
+      '</div>' +
+      (!entry ? '<p>组件加载中…</p>' : entry.error ? '<p class="error">' + esc(entry.error) + '</p>' : '') +
+      Object.entries(params)
+        .map(([k, spec]) => row(input(k, spec)))
+        .join('') +
+      (a
+        ? '<div class="source">' +
+          esc(l.file) +
+          '</div>' +
+          (a.type === 'video'
+            ? row(num('offset', '入点', l.offset, 0, a.frames - 1, 0.1, '帧'), num('speed', '倍速', l.speed, 0.1, 8, 0.1, '×'))
+            : '')
+        : ''),
+    Object.keys(params).length + ' 个参数',
+  )
+}
 export function inspector(s, l, t, project, start, index, count) {
   const el = $('#inspector')
   const pos = el.scrollTop
@@ -327,6 +371,8 @@ export function inspector(s, l, t, project, start, index, count) {
             row(num('gradientAngle', '角度', l.gradientAngle ?? 0, -180, 180, 1, '°')),
           '起点 → 终点',
         )
+    } else if (l.type === 'code') {
+      html += componentGroup(l, project)
     } else if (l.file) {
       const a = project.library.find((a) => a.file === l.file)
       const c = l.crop || [0, 0, a.w, a.h]

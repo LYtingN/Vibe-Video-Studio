@@ -36,7 +36,7 @@ export function splitLayer(l, t) {
   delete b.fadeIn
   b.id = uid()
   b.name = l.name + ' · 后段'
-  if (l.type === 'video') b.offset = l.offset + (t - l.in) * l.speed
+  if (l.offset != null) b.offset = l.offset + (t - l.in) * l.speed
   return [a, b]
 }
 export const visibleScenes = (scenes) => scenes.filter((s) => !s.hidden)
@@ -78,7 +78,7 @@ export function cutLayer(l, from, to) {
   copy.in = Math.max(l.in, from) - from
   copy.out = Math.min(l.out, to) - from
   if (copy.out <= copy.in) return null
-  if (l.type === 'video') copy.offset += Math.max(0, from - l.in) * l.speed
+  if (l.offset != null) copy.offset += Math.max(0, from - l.in) * l.speed
   if (copy.keys) copy.keys.forEach((k) => (k.t -= from))
   copy.fadeStart = (l.fadeStart ?? l.in) - from
   copy.fadeEnd = (l.fadeEnd ?? l.out) - from
@@ -115,7 +115,8 @@ export function validate(p) {
       typeof a.file !== 'string' ||
       a.file.includes('..') ||
       a.file.startsWith('/') ||
-      (a.type === 'video' && !(a.frames > 0))
+      (a.type === 'video' && !(a.frames > 0)) ||
+      (a.generated != null && typeof a.generated.by !== 'string')
     )
       reject()
   }
@@ -138,7 +139,7 @@ export function validate(p) {
       where = '图层 ' + s.id + '/' + l?.id
       checkID(l.id)
       if (
-        !['video', 'image', 'text', 'arrow', 'rect', 'ellipse'].includes(l.type) ||
+        !['video', 'image', 'text', 'arrow', 'rect', 'ellipse', 'code'].includes(l.type) ||
         !validGeom(l) ||
         !Number.isInteger(l.in) ||
         !Number.isInteger(l.out) ||
@@ -152,8 +153,19 @@ export function validate(p) {
         !p.library.some((a) => a.file === l.file && a.type === l.type)
       )
         reject()
-      if (l.type === 'video' && !(l.speed > 0 && Number.isFinite(l.speed) && Number.isFinite(l.offset)))
+      // Code layers name a module (components/… in the project or studio:… built in) and may take a
+      // media file as their source, timed like a video layer.
+      if (
+        l.type === 'code' &&
+        (typeof l.src !== 'string' ||
+          !/^(studio:[\w-]+|components\/[\w./-]+\.m?js)$/.test(l.src) ||
+          l.src.includes('..') ||
+          (l.props != null && (typeof l.props !== 'object' || Array.isArray(l.props))) ||
+          (l.file != null && !p.library.some((a) => a.file === l.file)))
+      )
         reject()
+      const timed = l.type === 'video' || (l.type === 'code' && p.library.find((a) => a.file === l.file)?.type === 'video')
+      if (timed && !(l.speed > 0 && Number.isFinite(l.speed) && Number.isFinite(l.offset))) reject()
       if (
         l.crop &&
         (!Array.isArray(l.crop) ||
@@ -175,4 +187,44 @@ export function validate(p) {
     }
   }
   return p
+}
+
+// What changed between two versions of a project, as readable lines keyed by scene and layer id.
+export function diffProjects(a, b) {
+  const out = [],
+    same = (x, y) => JSON.stringify(x) === JSON.stringify(y)
+  const show = (v) =>
+    v === undefined ? '无' : typeof v === 'object' && v ? (Array.isArray(v) ? '[' + v.length + ' 项]' : '{…}') : String(v).slice(0, 40)
+  const fields = (x, y, skip = []) =>
+    [...new Set([...Object.keys(x), ...Object.keys(y)])]
+      .filter((k) => !skip.includes(k) && !same(x[k], y[k]))
+      .map((k) => k + ' ' + show(x[k]) + ' → ' + show(y[k]))
+  const top = fields(a, b, ['scenes', 'library', 'chapters'])
+  if (top.length) out.push('工程：' + top.join('，'))
+  const files = (p) => new Set(p.library.map((x) => x.file))
+  for (const f of files(b)) if (!files(a).has(f)) out.push('新增素材 ' + f)
+  for (const f of files(a)) if (!files(b).has(f)) out.push('移除素材 ' + f)
+  if (!same(a.chapters, b.chapters)) out.push('章节有修改')
+  const as = new Map(a.scenes.map((s) => [s.id, s])),
+    bs = new Map(b.scenes.map((s) => [s.id, s]))
+  for (const [id, s] of bs) if (!as.has(id)) out.push('新增片段 ' + id + ' ' + s.name)
+  for (const [id, s] of as) if (!bs.has(id)) out.push('删除片段 ' + id + ' ' + s.name)
+  const order = (p, keep) => p.scenes.map((s) => s.id).filter((id) => keep.has(id))
+  if (!same(order(a, bs), order(b, as))) out.push('片段顺序有调整')
+  for (const [id, sb] of bs) {
+    const sa = as.get(id)
+    if (!sa) continue
+    const changed = fields(sa, sb, ['layers'])
+    if (changed.length) out.push(id + '：' + changed.join('，'))
+    const la = new Map(sa.layers.map((l) => [l.id, l])),
+      lb = new Map(sb.layers.map((l) => [l.id, l]))
+    for (const [lid, l] of lb) if (!la.has(lid)) out.push(id + ' / 新增图层 ' + l.name)
+    for (const [lid, l] of la) if (!lb.has(lid)) out.push(id + ' / 删除图层 ' + l.name)
+    for (const [lid, l] of lb) {
+      const old = la.get(lid)
+      const changes = old && fields(old, l)
+      if (changes?.length) out.push(id + ' / ' + l.name + '：' + changes.join('，'))
+    }
+  }
+  return out
 }

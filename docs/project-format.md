@@ -7,9 +7,12 @@ my-video/
   project.json   唯一的数据源，人和 agent 都改它
   media/         素材（视频、图片），project.json 里的 file 都相对这里
   thumbs/        缩略图和时间线胶片条（可选）
+  components/    Canvas 代码组件，见下方"code"
+  generators/    离线生成器：HTML 动画、Blender / Python 脚本
   exports/       导出的 MP4（不进 git）
-  backups/       每次保存前的上一版 project.json（不进 git）
-  .studio/       编辑器和 agent 的临时数据（不进 git）
+  backups/       旧版编辑器的备份，新版不再写入
+  .studio/       编辑器和 agent 的工作数据（不进 git）
+    history.git    project.json 的版本历史（vvs history / 编辑器"历史"面板）
     context.json   编辑器当前的片段、帧号、选中图层和标记，用 vvs context 查看
     marks.json     用户放在画面上的标记，用 vvs marks 查看
                    { id: "m1", scene, frame（片段内帧号）, x, y, [w, h], note }，有 w/h 的是框，没有的是点
@@ -46,6 +49,7 @@ my-video/
 | `w`, `h` | 原始像素尺寸 |
 | `frames` | 视频帧数（按 30 fps 计），图片为 0 |
 | `thumb` | 可选，`thumbs/` 下的缩略图 |
+| `generated` | 可选，`{ "by": "生成命令" }`：这个素材是怎么生成的，`vvs regen` 会重新运行它。`vvs capture` 会自动写入 |
 
 ## Scene
 
@@ -64,7 +68,7 @@ my-video/
 
 | 字段 | 说明 |
 |---|---|
-| `id`, `name`, `type` | `type` 是 `video` `image` `text` `rect` `ellipse` `arrow` 之一 |
+| `id`, `name`, `type` | `type` 是 `video` `image` `text` `rect` `ellipse` `arrow` `code` 之一 |
 | `x`, `y`, `w`, `h`, `angle`, `opacity` | 位置、尺寸、角度（度）、不透明度 0–1 |
 | `in`, `out` | 片段内的起止帧 |
 | `keys` | 可选，关键帧 `{ t, x, y, w, h, angle, opacity }`，`t` 是片段内帧号，帧之间线性插值 |
@@ -85,3 +89,18 @@ my-video/
 **rect / ellipse**：`color`；`fill`（true 填充，false 描边）；`line`（线宽）；`radius`（矩形圆角）。
 
 **arrow**：`color`；`line`；`fill`。
+
+**code**：`src`（`components/xxx.js` 或内置的 `studio:counter`、`studio:spotlight`、`studio:adjust`）；`props`（传给组件的参数）；可选 `file`（library 中的素材，作为 `source` 传入；视频还需要 `offset`、`speed`，和 video 图层一样）。
+
+组件模块：
+
+```js
+export const params = {           // 编辑器据此生成参数面板；type: number | text | color | select | boolean | numbers
+  to: { type: 'number', default: 95, min: 0, max: 100, label: '目标值' },
+}
+export function draw(ctx, { t, frame, fps, w, h, props, source, box }) {
+  // ctx 已平移、旋转到图层的框，在 0,0 – w,h 内绘制；t 为图层开始后的帧数（导出其他帧率时可能是小数）
+}
+```
+
+画面必须只由 `t` 和 `props`（以及 `source`）决定：不要用 requestAnimationFrame、setTimeout、Date.now() 或没有种子的随机数，否则预览和导出会不一致。组件出错时，框里会画出错误信息，`vvs render` 的输出也会带上 `warnings`。

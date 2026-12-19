@@ -1,6 +1,6 @@
 # Vibe Video Studio
 
-以 agent 为主、面向科研演示视频的视频编辑器。工程是一个文件夹加一份 `project.json`：Claude Code 或 Codex 直接改这份文件，你在浏览器里看结果、做精细调整，然后导出 MP4。
+**VS Code for video**：以 agent 为主、面向科研演示视频的视频编辑器。工程是一个文件夹：`project.json` 是时间线，素材只增不改，画面、动画和特效都可以写成代码。Claude Code 或 Codex 在终端里修改，你在浏览器里看结果、指出要改的地方、做精细调整，然后导出 MP4。架构说明见 [docs/spec.md](docs/spec.md)。
 
 ![编辑器界面](docs/screenshot.png)
 
@@ -23,21 +23,39 @@ node cli/vvs.js open ~/videos/my-paper      # 编辑任意工程
 | `vvs init <dir>` | 新建空白工程 |
 | `vvs validate [dir]` | 校验 `project.json`，检查素材是否齐全 |
 | `vvs info [dir]` | 列出章节、片段、时长 |
-| `vvs setup [dir]` | 在工程里写入给 agent 的说明（`AGENTS.md`、`CLAUDE.md`），`open` 和 `init` 会自动执行 |
+| `vvs setup [dir]` | 在工程里写入给 agent 的说明和 hook（`AGENTS.md`、`CLAUDE.md`、`.claude/settings.json`、`.codex/hooks.json`），`open` 和 `init` 会自动执行 |
 | `vvs context [dir]` | 输出编辑器当前的片段、帧号、选中图层、标记 |
 | `vvs marks [dir]` | 列出画面上的标记；`--remove m2` 或 `--clear` 删除 |
 | `vvs render [dir]` | 渲染画面为 PNG：`--scene B02 --count 6` 出拼图，`--at 00:10:00`、`--at current`、`--mark m2` 出单帧；标记会画在图上 |
+| `vvs history [dir]` / `vvs restore [dir] --to <版本>` | 版本历史；`--diff <版本>` 列出从那个版本到现在改了什么 |
+| `vvs capture [dir] --page generators/x.html --duration 3 --out generated/x.mp4` | 逐帧截取 HTML 动画生成视频素材（`.webm` 保留透明背景） |
+| `vvs regen [dir]` | 按记录的生成方式重新生成素材 |
 
 ## 和 agent 一起用
 
-`vvs open` 会在工程目录里写入 `AGENTS.md` 和 `CLAUDE.md`（只管理其中带 `vvs:start` 标记的那一段）。之后在工程目录里打开 Claude Code 或 Codex，它们会自动读到这些命令和工作流程，不需要你再交代。
+`vvs open` 会在工程目录里写入 `AGENTS.md`、`CLAUDE.md` 和两份 hook 配置（只管理自己的那部分，你原有的内容不会动）。之后在工程目录里打开 Claude Code 或 Codex 就行：
+
+- **每条消息都自动附上编辑器状态**（当前片段和帧、选中的图层、画面标记），agent 不需要主动去读；
+- **每次修改后自动校验**，改坏了会立刻把错误反馈给 agent；
+- **每一轮修改都记进版本历史**，并用你那一轮说的话命名。
+
+Codex 第一次在工程里启动时，需要运行 `/hooks` 信任这些 hook。
 
 1. **"这个"**：在编辑器里选中一个图层，再在终端说"把这个往右移"。agent 运行 `vvs context` 就知道你选中了哪个图层。
 2. **"这里"**：点画布上方的"标记"按钮（或按 M），在画面上点一下放一个点，拖动框出一块区域，可以顺手写一句备注。标记带编号，记录在当前帧；agent 用 `vvs marks` 读取，你可以直接说"箭头指到标记 1"。
 3. **agent 自己看画面**：`vvs render` 用和导出相同的绘制代码渲染 PNG，并把你的标记画在图上，agent 改完可以自己核对位置。
 4. **编辑器自动刷新**：agent 写入 `project.json` 后编辑器立即更新，⌘Z 可以撤销 agent 的修改。agent 处理完标记后会删掉，编辑器里的标记也同步消失。
 
+5. **放心尝试**：编辑器左侧的"历史"面板列出每个版本（编辑器保存、agent 修改、恢复），点开能看到和当前相比改了什么，一键恢复。
+
 标记只存在 `.studio/marks.json` 里，不会进入导出的视频。
+
+## 让 AI 自由发挥：代码组件和生成器
+
+- **代码组件**（`components/*.js`）：用 Canvas 或 WebGL 写画面和动画，作为 `code` 图层放进时间线。唯一的规则是画面由时间 t 决定。编辑器根据组件的 `params` 自动生成参数面板，组件文件一改就热更新。组件可以读取视频帧来做特效。内置了 `studio:counter`（数字滚动）、`studio:spotlight`（聚光）、`studio:adjust`（调色 / 模糊）。
+- **离线生成器**（`generators/`）：HTML 动画用 `vvs capture` 逐帧截取；Blender、Python、ffmpeg 直接生成到 `media/generated/`，在素材上记录 `generated.by`，之后用 `vvs regen` 重新生成。
+
+示例工程里都有：`components/success-curve.js` 和 C01 片段（三个内置组件），`generators/title.html`。
 
 ## 在编辑器里操作
 

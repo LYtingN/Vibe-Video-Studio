@@ -9,7 +9,8 @@ import {
   CanvasSource,
 } from '/codec.js'
 import { active, FPS, W, H, visibleScenes, tc } from './model.js'
-import { compose, sourceKey, sampleTime, getImage, mediaURL } from './render.js'
+import { compose, sourceKey, sampleTime, getImage, mediaURL, mediaKind } from './render.js'
+import { loadComponents } from './components.js'
 
 // The bundled face must be ready before drawing; headless pages do not load studio.css.
 async function ensureFonts(scenes) {
@@ -27,6 +28,7 @@ export async function encode(project, selection, { height = 1080, fps = FPS } = 
   const scenes = visibleScenes(selection)
   if (!scenes.length) throw Error('没有可导出的片段')
   await ensureFonts(scenes)
+  await loadComponents({ scenes })
   if (!window.VideoEncoder || !window.VideoDecoder) throw Error('请用 Chrome 在本地地址打开，以启用视频编码')
   const canvas = document.createElement('canvas')
   canvas.width = Math.round((height * W) / H / 2) * 2
@@ -66,12 +68,12 @@ export async function encode(project, selection, { height = 1080, fps = FPS } = 
       const streams = new Map()
       for (const l of s.layers) {
         if (l.hidden) continue
-        if (l.type === 'image' && !images.has(l.file)) {
+        if (mediaKind(l) === 'image' && !images.has(l.file)) {
           const img = getImage(l.file)
           await img.decode()
           images.set(l.file, img)
         }
-        if (l.type !== 'video') continue
+        if (mediaKind(l) !== 'video') continue
         const key = sourceKey(l)
         if (!inputs.has(l.file)) {
           const input = new Input({ source: new UrlSource(mediaURL(l.file)), formats: ALL_FORMATS })
@@ -97,7 +99,7 @@ export async function encode(project, selection, { height = 1080, fps = FPS } = 
               samples.set(key, value)
             }
             compose(ctx, s.layers, times[i], (l) =>
-              l.type === 'video' ? samples.get(sourceKey(l)) : images.get(l.file),
+              mediaKind(l) === 'video' ? samples.get(sourceKey(l)) : images.get(l.file),
             )
             await track.add(frame / fps, 1 / fps)
           } finally {
@@ -157,13 +159,14 @@ export async function renderSheet(project, sceneId, frames, height, global, mark
   const scene = project.scenes.find((s) => s.id === sceneId)
   if (!scene) throw Error('找不到片段 ' + sceneId)
   await ensureFonts([scene])
+  await loadComponents({ scenes: [scene] })
   const assets = new Map(project.library.map((a) => [a.file, a]))
   const sinks = new Map(),
     images = new Map()
   const tiles = []
   try {
     for (const l of scene.layers)
-      if (l.type === 'image' && !l.hidden && !images.has(l.file)) {
+      if (mediaKind(l) === 'image' && !l.hidden && !images.has(l.file)) {
         const img = getImage(l.file)
         await img.decode()
         images.set(l.file, img)
@@ -177,7 +180,7 @@ export async function renderSheet(project, sceneId, frames, height, global, mark
       const samples = new Map()
       try {
         for (const l of scene.layers) {
-          if (l.type !== 'video' || !active(l, t) || samples.has(sourceKey(l))) continue
+          if (mediaKind(l) !== 'video' || !active(l, t) || samples.has(sourceKey(l))) continue
           if (!sinks.has(l.file)) {
             const input = new Input({ source: new UrlSource(mediaURL(l.file)), formats: ALL_FORMATS })
             sinks.set(l.file, { input, sink: new VideoSampleSink(await input.getPrimaryVideoTrack()) })
@@ -186,7 +189,7 @@ export async function renderSheet(project, sceneId, frames, height, global, mark
           if (!sample) throw Error('解码失败，片段 ' + scene.id + ' 第 ' + t + ' 帧，素材 ' + l.file)
           samples.set(sourceKey(l), sample)
         }
-        compose(ctx, scene.layers, t, (l) => (l.type === 'video' ? samples.get(sourceKey(l)) : images.get(l.file)))
+        compose(ctx, scene.layers, t, (l) => (mediaKind(l) === 'video' ? samples.get(sourceKey(l)) : images.get(l.file)))
         drawMarks(ctx, marks, t)
       } finally {
         for (const sample of samples.values()) sample.close()

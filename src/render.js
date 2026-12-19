@@ -1,5 +1,15 @@
 import { active, at, clamp, W, H, FPS } from './model.js'
+import { component } from './components.js'
 export const mediaURL = (f) => '/media/' + f.split('/').map(encodeURIComponent).join('/')
+// Which decoder a layer needs: video and image layers, and code layers that take a media file.
+export const mediaKind = (l) =>
+  l.type === 'video' || l.type === 'image'
+    ? l.type
+    : l.type === 'code' && l.file
+      ? /\.(png|jpe?g|webp)$/i.test(l.file)
+        ? 'image'
+        : 'video'
+      : null
 export const sourceKey = (l) => l.file + '|' + (l.offset - l.in * l.speed) + '|' + l.speed
 export const sampleTime = (l, t, a) =>
   clamp((l.offset + (t - l.in) * l.speed + 0.25) / FPS, 0.0001, (a.frames - 0.5) / FPS)
@@ -220,6 +230,8 @@ export function paint(ctx, l, t, source) {
     else ctx.roundRect(0, 0, w, h, p.radius || 0)
     if (p.fill) ctx.fill()
     else ctx.stroke()
+  } else if (p.type === 'code') {
+    drawComponent(ctx, p, t, w, h, source)
   } else if (source) {
     const scale = ctx.canvas.width / W
     const filters = []
@@ -240,6 +252,46 @@ export function paint(ctx, l, t, source) {
     drawMedia(ctx, source, p)
   }
   ctx.restore()
+}
+// A code layer runs its module's draw() inside the layer's box. Time is an input (t frames since the
+// layer starts, possibly fractional), so any frame can be drawn in any order. Errors are drawn in
+// place and logged, never thrown, so one broken component cannot stop playback or export.
+const defaults = (params = {}) => Object.fromEntries(Object.entries(params).map(([k, v]) => [k, v.default]))
+function drawComponent(ctx, p, t, w, h, source) {
+  const entry = component(p.src)
+  if (!entry) return
+  let error = entry.error
+  if (!error) {
+    ctx.save()
+    try {
+      if (typeof entry.mod.draw !== 'function') throw Error('没有导出 draw()')
+      const media = source?.toCanvasImageSource ? source.toCanvasImageSource() : source
+      entry.mod.draw(ctx, {
+        t: t - p.in,
+        frame: t,
+        fps: FPS,
+        w,
+        h,
+        props: { ...defaults(entry.mod.params), ...p.props },
+        source: media,
+        box: { x: p.x, y: p.y, width: W, height: H },
+      })
+    } catch (e) {
+      error = e.message
+    } finally {
+      ctx.restore()
+    }
+  }
+  if (!error) return
+  console.error('[组件] ' + p.src + '：' + error)
+  ctx.fillStyle = 'rgba(200, 30, 30, 0.75)'
+  ctx.fillRect(0, 0, w, h)
+  ctx.fillStyle = '#fff'
+  ctx.font = '600 28px ui-monospace, Menlo, monospace'
+  ctx.textBaseline = 'top'
+  ctx.fillText(('组件出错 ' + p.src).slice(0, 60), 16, 16)
+  ctx.font = '22px ui-monospace, Menlo, monospace'
+  ctx.fillText(String(error).slice(0, 90), 16, 56)
 }
 export function compose(ctx, layers, t, get) {
   ctx.save()
@@ -287,11 +339,11 @@ export class Preview {
   // Seek a new source before the cut. Continuous shots reuse the playing video.
   prepare(scene, next, library) {
     for (const l of next.layers)
-      if (!l.hidden && l.type === 'image' && l.in < FPS) getImage(l.file)
-    const first = next.layers.find((l) => l.type === 'video' && active(l, 0))
+      if (!l.hidden && mediaKind(l) === 'image' && l.in < FPS) getImage(l.file)
+    const first = next.layers.find((l) => mediaKind(l) === 'video' && active(l, 0))
     if (!first) return
     const continuous = scene.layers.some(
-      (l) => l.type === 'video' && active(l, scene.n - 1) &&
+      (l) => mediaKind(l) === 'video' && active(l, scene.n - 1) &&
         l.file === first.file && l.offset + (scene.n - l.in) * l.speed === first.offset,
     )
     if (continuous) return
@@ -305,10 +357,10 @@ export class Preview {
       sources = new Map()
     let waiting = false
     for (const l of layers) {
-      if (playing && l.type === 'image' && !l.hidden && t < l.in && l.in - t <= FPS * rate)
+      if (playing && mediaKind(l) === 'image' && !l.hidden && t < l.in && l.in - t <= FPS * rate)
         getImage(l.file)
       if (!active(l, t)) continue
-      if (l.type === 'image') {
+      if (mediaKind(l) === 'image') {
         const img = getImage(l.file)
         if (img.complete && img.naturalWidth) sources.set(l, img)
         else if (!this.listening.has(img)) {
@@ -319,7 +371,7 @@ export class Preview {
             .catch(() => this.onError('图片无法读取 ' + l.file))
         }
       }
-      if (l.type !== 'video') continue
+      if (mediaKind(l) !== 'video') continue
       const key = sourceKey(l)
       if (current.has(key)) {
         sources.set(l, this.videos.get(key))
@@ -333,7 +385,7 @@ export class Preview {
           .filter(([k, v]) =>
             !current.has(k) &&
             v.dataset.file === l.file &&
-            !layers.some((o) => o.type === 'video' && active(o, t) && sourceKey(o) === k),
+            !layers.some((o) => mediaKind(o) === 'video' && active(o, t) && sourceKey(o) === k),
           )
           .sort(([, a], [, b]) => Math.abs(a.currentTime - target) - Math.abs(b.currentTime - target))[0]
         if (matched) {

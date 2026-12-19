@@ -3,13 +3,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { validate, cutLayer, at, indexScenes, parseTime, splitLayer } from '../src/model.js'
 import { startServer } from '../server.js'
 
 const example = 'examples/minimal'
 const project = validate(JSON.parse(fs.readFileSync(example + '/project.json')))
-assert.equal(indexScenes(project).total, 270)
+assert.equal(indexScenes(project).total, 330)
 
 // Keyframes survive a cut and keep interpolating linearly.
 const layer = { ...project.scenes[0].layers[1], keys: [{ x: 0, t: 0 }, { x: 300, t: 30 }] }
@@ -87,14 +87,15 @@ try {
   // A copy of the example: external writes are announced, context posts land in .studio/.
   const copy = tmp + '/copy'
   fs.cpSync(example, copy, { recursive: true })
+  fs.rmSync(copy + '/.studio', { recursive: true, force: true })
   const live = await startServer({ project: copy, port: 0, log: () => {} })
   try {
     const events = await fetch(live.url + '/api/events')
     const reader = events.body.getReader()
     const next = async () => {
       let text = ''
-      while (!text.includes('event: project')) text += new TextDecoder().decode((await reader.read()).value)
-      return JSON.parse(text.split('data: ')[1])
+      while (!/event: project\ndata: .*\n/.test(text)) text += new TextDecoder().decode((await reader.read()).value)
+      return JSON.parse(text.match(/event: project\ndata: (.*)\n/)[1])
     }
     const edited = JSON.parse(fs.readFileSync(copy + '/project.json'))
     edited.name = 'Edited by agent'
@@ -126,9 +127,80 @@ try {
     cli('marks', '--clear', copy)
     assert.deepEqual(JSON.parse(cli('marks', copy)), [])
     console.log('Live sync events, shared context, marks OK')
+
+    // Every version of project.json lands in the history, labelled by who changed it.
+    const listHistory = async () => (await (await fetch(live.url + '/api/history')).json()).entries
+    for (let i = 0; !(await listHistory()).some((e) => e.message === '外部修改'); i++) {
+      assert(i < 30, 'external edit was not committed')
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    const entries = await listHistory()
+    assert.deepEqual(entries.map((e) => e.message), ['外部修改', '打开工程'])
+    const first = (await (await fetch(live.url + '/api/history/' + entries[1].rev)).json()).project
+    assert.equal(first.name, 'Minimal Example')
+    console.log('Version history API OK')
   } finally {
     live.server.close()
   }
+
+  // Hooks: setup merges into existing settings, prompts carry the editor state and name the turn,
+  // a broken project.json after an edit is reported back with exit code 2.
+  const proj = tmp + '/hooked'
+  fs.cpSync(example, proj, { recursive: true })
+  fs.rmSync(proj + '/.studio', { recursive: true, force: true })
+  fs.mkdirSync(proj + '/.claude')
+  const mine = { type: 'command', command: 'echo mine' }
+  fs.writeFileSync(proj + '/.claude/settings.json', JSON.stringify({ model: 'x', hooks: { Stop: [{ hooks: [mine] }] } }))
+  cli('setup', proj)
+  cli('setup', proj)
+  const settings = JSON.parse(fs.readFileSync(proj + '/.claude/settings.json'))
+  assert.equal(settings.model, 'x')
+  assert.deepEqual(settings.hooks.Stop[0].hooks[0], mine)
+  assert.equal(settings.hooks.UserPromptSubmit.length, 1)
+  assert.match(settings.hooks.PostToolUse[0].hooks[0].command, /vvs\.js" hook edited$/)
+  assert.equal(JSON.parse(fs.readFileSync(proj + '/.codex/hooks.json')).hooks.PostToolUse[0].matcher, 'Bash|apply_patch')
+  const hook = (event, payload) =>
+    spawnSync(process.execPath, ['cli/vvs.js', 'hook', event], { input: JSON.stringify({ cwd: proj, ...payload }), encoding: 'utf8' })
+  fs.mkdirSync(proj + '/.studio', { recursive: true })
+  const pin = { id: 'm1', scene: 'B02', frame: 12, x: 400, y: 300, note: '箭头指这里' }
+  fs.writeFileSync(proj + '/.studio/marks.json', JSON.stringify({ marks: [pin] }))
+  const prompt = hook('prompt', { prompt: '箭头指到标记 1' })
+  assert.equal(prompt.status, 0)
+  assert.match(prompt.stdout, /m1 B02 第 12 帧（00:07:12） 点 \(400, 300\)「箭头指这里」/)
+  const edited = JSON.parse(fs.readFileSync(proj + '/project.json'))
+  edited.scenes[2].layers[1].x = 720
+  fs.writeFileSync(proj + '/project.json', JSON.stringify(edited))
+  assert.equal(hook('edited', {}).status, 0)
+  edited.scenes[2].layers[1].w = -1
+  fs.writeFileSync(proj + '/project.json', JSON.stringify(edited))
+  const broken = hook('edited', {})
+  assert.equal(broken.status, 2)
+  assert.match(broken.stderr, /图层 B02\/B02-arrow/)
+  edited.scenes[2].layers[1].w = 220
+  fs.writeFileSync(proj + '/project.json', JSON.stringify(edited))
+  hook('prompt', { prompt: '下一步' })
+  const log = cli('history', proj)
+  assert.match(log, /agent：箭头指到标记 1/)
+  const rev = log.trim().split('\n').at(-1).split(' ')[0]
+  assert.match(cli('history', proj, '--diff', rev), /B02 \/ 跟随箭头：x 600 → 720/)
+  cli('restore', proj, '--to', rev)
+  assert.equal(JSON.parse(fs.readFileSync(proj + '/project.json')).scenes[2].layers[1].x, 600)
+  console.log('Hooks, turn labels, history diff and restore OK')
+
+  // Generated media: regen reruns the recorded command and refreshes the asset's size and length.
+  const generated = JSON.parse(fs.readFileSync(proj + '/project.json'))
+  generated.library.push({ file: 'generated/copy.mp4', type: 'video', w: 1, h: 1, frames: 1, generated: { by: 'mkdir -p media/generated && cp media/sim.mp4 media/generated/copy.mp4' } })
+  fs.writeFileSync(proj + '/project.json', JSON.stringify(generated))
+  assert.match(spawnSync(process.execPath, ['cli/vvs.js', 'validate', proj], { encoding: 'utf8' }).stderr, /vvs regen --file generated\/copy.mp4/)
+  cli('regen', proj)
+  const regenerated = JSON.parse(fs.readFileSync(proj + '/project.json')).library.at(-1)
+  assert.deepEqual([regenerated.w, regenerated.h, regenerated.frames], [1280, 720, 120])
+  // A code layer pointing at a missing module is caught before the editor tries to load it.
+  generated.scenes[0].layers.push({ id: 'ghost', type: 'code', name: 'x', src: 'components/missing.js', x: 0, y: 0, w: 10, h: 10, in: 0, out: 10, opacity: 1, angle: 0 })
+  generated.library = JSON.parse(fs.readFileSync(proj + '/project.json')).library
+  fs.writeFileSync(proj + '/project.json', JSON.stringify(generated))
+  assert.match(spawnSync(process.execPath, ['cli/vvs.js', 'validate', proj], { encoding: 'utf8' }).stderr, /缺少组件 components\/missing.js/)
+  console.log('Generated media regen, component checks OK')
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true })
 }

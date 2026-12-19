@@ -4,9 +4,11 @@ import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
+import * as history from './lib/history.js'
 
 // The studio serves its own UI from `app` and edits exactly one project folder.
-// A project folder holds project.json plus media/, thumbs/, exports/ and backups/.
+// A project folder holds project.json plus media/, thumbs/, exports/, components/, generators/
+// and .studio/ (context, marks, renders and the version history of project.json).
 const app = fileURLToPath(new URL('.', import.meta.url))
 const hash = (data) => createHash('sha256').update(data).digest('hex')
 const mime = {
@@ -24,6 +26,13 @@ const mime = {
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.woff': 'font/woff',
+  '.txt': 'text/plain; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
 }
 const aliases = { '/': 'index.html', '/codec.js': 'node_modules/mediabunny/dist/bundles/mediabunny.min.mjs' }
 function fail(code, msg) {
@@ -34,9 +43,13 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
   const root = fs.realpathSync(path.resolve(dir))
   const file = (...p) => path.join(root, ...p)
   if (!fs.existsSync(file('project.json'))) throw Error('找不到 ' + file('project.json'))
-  // Editors subscribe to /api/events. Any write to project.json or .studio/marks.json, by the
-  // editor or an agent, is announced with its revision so a stale editor can reload.
+  // Editors subscribe to /api/events. Every write to project.json or .studio/marks.json, by the
+  // editor or an agent, is announced with its revision so a stale editor can reload; component
+  // files announce a reload. Each new project.json is also committed to the version history.
   const clients = new Set()
+  const broadcast = (event, data = {}) => {
+    for (const res of clients) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n')
+  }
   const revisionOf = (rel) => {
     try {
       return hash(fs.readFileSync(file(rel)))
@@ -45,6 +58,15 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
     }
   }
   fs.mkdirSync(file('.studio'), { recursive: true })
+  const record = (message) =>
+    history
+      .commit(root, message)
+      .then((rev) => rev && broadcast('history', { rev }))
+      .catch((e) => log('版本历史写入失败：' + e.message))
+  // Record the state as opened before serving, so a later edit is never folded into this version.
+  const opened = record('打开工程')
+  // The editor's own save names itself; any other change is labelled with the agent turn.
+  let saved = {}
   const watched = { 'project.json': 'project', '.studio/marks.json': 'marks' }
   const announced = {},
     pending = {}
@@ -55,13 +77,20 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
       const revision = revisionOf(rel)
       if (revision === announced[rel] || (revision === null && rel === 'project.json')) return
       announced[rel] = revision
-      for (const res of clients) res.write('event: ' + watched[rel] + '\ndata: ' + JSON.stringify({ revision }) + '\n\n')
+      broadcast(watched[rel], { revision })
+      if (rel === 'project.json') record(revision === saved.revision ? saved.label : history.turnLabel(root))
     }, 120)
   }
-  const watchers = [
-    fs.watch(root, (_, name) => name === 'project.json' && announce('project.json')),
-    fs.watch(file('.studio'), (_, name) => name === 'marks.json' && announce('.studio/marks.json')),
-  ]
+  const onChange = (_, name) => {
+    if (!name) return
+    name = name.split(path.sep).join('/')
+    if (watched[name]) return announce(name)
+    if (name.startsWith('components/')) {
+      clearTimeout(pending.components)
+      pending.components = setTimeout(() => broadcast('components'), 120)
+    }
+  }
+  const watchers = [fs.watch(root, { recursive: true }, onChange)]
   const readMarks = () => {
     try {
       return JSON.parse(fs.readFileSync(file('.studio', 'marks.json'))).marks || []
@@ -96,20 +125,15 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
             if ((size += part.length) > 16777216) fail(413, '工程文件超出限制')
             parts.push(part)
           }
-          const { project, revision } = JSON.parse(Buffer.concat(parts))
+          const { project, revision, label } = JSON.parse(Buffer.concat(parts))
           if (project?.version !== 1 || !project.scenes?.length) fail(400, '工程格式不正确')
           const prev = fs.readFileSync(file('project.json'))
           if (hash(prev) !== revision) fail(409, '磁盘工程已变化，请先下载当前 JSON，然后刷新页面')
           const data = JSON.stringify(project, null, 2) + '\n'
           if (hash(data) !== revision) {
+            saved = { revision: hash(data), label: typeof label === 'string' && label ? label.slice(0, 120) : '编辑器保存' }
             const tmp = file('project.' + randomUUID() + '.tmp')
             fs.writeFileSync(tmp, data, { flag: 'wx' })
-            fs.mkdirSync(file('backups'), { recursive: true })
-            fs.copyFileSync(
-              file('project.json'),
-              file('backups', Date.now() + '-' + randomUUID().slice(0, 6) + '.json'),
-              fs.constants.COPYFILE_EXCL,
-            )
             fs.renameSync(tmp, file('project.json'))
           }
           return json({ revision: hash(data) })
@@ -177,6 +201,9 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
         return
       }
       if (url === '/api/marks') return json({ marks: readMarks() })
+      if (url === '/api/history')
+        return json({ available: await history.available(), entries: await history.log(root) })
+      if (url.startsWith('/api/history/')) return json({ project: await history.show(root, url.slice(13)) })
       if (url === '/api/project') {
         const data = fs.readFileSync(file('project.json'))
         return json({ revision: hash(data), project: JSON.parse(data), folder: path.basename(root) })
@@ -185,9 +212,15 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
       let base, rel
       if (Object.hasOwn(aliases, url)) [base, rel] = [app, aliases[url]]
       else if (url.startsWith('/src/')) [base, rel] = [app, url.slice(1)]
-      else if (/^\/(media|thumbs|exports|backups)\//.test(url) || url === '/project.json')
+      else if (/^\/(media|thumbs|exports|backups|components|generators)\//.test(url) || url === '/project.json')
         [base, rel] = [root, url.slice(1)]
       else fail(404, '未找到')
+      // Generator pages are AI-written HTML captured into video: allow inline scripts and CDN libraries.
+      if (url.startsWith('/generators/'))
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; object-src 'none'; base-uri 'none'",
+        )
       const target = path.join(base, rel)
       const ext = path.extname(rel).toLowerCase()
       if (
@@ -228,14 +261,14 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
     server.closeAllConnections()
     return close(cb)
   }
-  return new Promise((resolve, reject) => {
+  return opened.then(() => new Promise((resolve, reject) => {
     server.once('error', (e) => reject(e.code === 'EADDRINUSE' ? Error('本机端口 ' + port + ' 正在使用') : e))
     server.listen(port, '127.0.0.1', () => {
       const url = 'http://127.0.0.1:' + server.address().port
       log('Vibe Video Studio   ' + url + '   工程 ' + root + '   Ctrl+C 停止')
       resolve({ server, url, root })
     })
-  })
+  }))
 }
 
 // `node server.js [project-dir]` still works; `vvs open` is the usual entry point.

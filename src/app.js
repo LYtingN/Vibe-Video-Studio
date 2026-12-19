@@ -15,8 +15,10 @@ import {
   validate,
   parseTime,
   splitLayer,
+  diffProjects,
 } from './model.js'
-import { Preview, mediaURL } from './render.js'
+import { Preview, mediaURL, mediaKind } from './render.js'
+import { loadComponents, component } from './components.js'
 import { $, btn, icon, icons, names, esc, decorate, library, inspector } from './ui.js'
 import * as tl from './timeline.js'
 decorate()
@@ -41,6 +43,14 @@ async function request(url, body) {
 let { project, revision, folder } = await request('/api/project')
 validate(project)
 let { marks } = await request('/api/marks')
+await loadComponents(project)
+// Code layers may appear through an agent edit, undo or a restored version: load what is missing.
+function ensureComponents(reload = false) {
+  loadComponents(project, reload).then(() => {
+    draw()
+    props()
+  })
+}
 // Canvas does not repaint automatically when a font finishes loading.
 await document.fonts.load('600 60px "Source Sans 3"').catch(() => toast('封面字体加载失败，预览使用备用字体'))
 let index = indexScenes(project),
@@ -108,7 +118,10 @@ function history(from, to) {
   frame = item.frame
   dirty = true
   refresh(true)
+  ensureComponents()
 }
+// Names the next history entry, e.g. "恢复到 3fa2c1d"; plain saves are "编辑器保存".
+let saveLabel = null
 async function save() {
   if (saving) return
   validate(project)
@@ -116,7 +129,8 @@ async function save() {
   saving = true
   status()
   try {
-    const result = await request('/api/save', JSON.stringify({ project, revision }))
+    const result = await request('/api/save', JSON.stringify({ project, revision, label: saveLabel }))
+    saveLabel = null
     revision = result.revision
     dirty = data !== JSON.stringify(project)
     toast('已写入 ' + folder + '/project.json')
@@ -159,6 +173,7 @@ function applyDisk(data) {
   revision = data.revision
   dirty = false
   refresh()
+  ensureComponents()
   toast('已载入外部修改，⌘Z 可撤销')
 }
 const events = new EventSource('/api/events')
@@ -166,6 +181,9 @@ events.addEventListener('project', (e) => {
   disk = JSON.parse(e.data).revision
   syncFromDisk()
 })
+// Component files changed on disk: reload them and redraw, like hot reload in a code editor.
+events.addEventListener('components', () => ensureComponents(true))
+events.addEventListener('history', () => tab === 'history' && renderHistory())
 // Agents resolve marks by editing or clearing .studio/marks.json.
 events.addEventListener('marks', async () => {
   const next = (await request('/api/marks').catch(() => ({ marks }))).marks
@@ -240,6 +258,8 @@ function selection() {
   })
 }
 function updateList(reveal = false) {
+  $('#search').hidden = tab === 'history'
+  if (tab === 'history') return renderHistory()
   const y = list.scrollTop
   library(project, scene, selected, tab, query.value, folded)
   list.scrollTop = y
@@ -329,6 +349,63 @@ function select(id, go = false) {
   time()
   selection()
   draw()
+}
+// Version history: every version of project.json, from the editor or an agent, kept in git.
+const when = (ms) => {
+  const d = new Date(ms),
+    p2 = (n) => String(n).padStart(2, '0')
+  const clock = p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds())
+  return d.toDateString() === new Date().toDateString() ? clock : d.getMonth() + 1 + '-' + d.getDate() + ' ' + clock
+}
+async function renderHistory() {
+  const { available, entries = [] } = await request('/api/history').catch(() => ({ available: true }))
+  if (tab !== 'history') return
+  const kind = (m) => (m.startsWith('agent') || m === '外部修改' ? 'bot' : m.startsWith('恢复') ? 'history' : m === '打开工程' ? 'folder-open' : 'save')
+  list.innerHTML = !available
+    ? '<p class="empty">没有找到 git，版本历史不可用。</p>'
+    : !entries.length
+      ? '<p class="empty">还没有版本记录。</p>'
+      : '<div class="listhead">版本历史<span>' + entries.length + ' 个版本</span></div>' +
+        entries
+          .map(
+            (e, i) =>
+              '<button class="version" data-do="viewVersion" data-rev="' + e.rev + '">' + icon(kind(e.message)) +
+              '<div><b>' + esc(e.message) + '</b><small>' + when(e.time) + ' · ' + e.rev + (i === 0 ? ' · 最新' : '') +
+              '</small></div></button>',
+          )
+          .join('')
+}
+let viewing = null
+async function viewVersion(rev) {
+  const { project: old } = await request('/api/history/' + rev)
+  viewing = { rev, project: old }
+  const changes = diffProjects(project, old)
+  showDialog(
+    '版本 ' + rev,
+    '<div class="dlgbody"><p>' +
+      (changes.length ? '恢复到这个版本，会有以下变化：' : '这个版本和当前工程相同。') +
+      '</p>' +
+      (changes.length
+        ? '<ul class="changes">' +
+          changes.slice(0, 200).map((c) => '<li>' + esc(c) + '</li>').join('') +
+          (changes.length > 200 ? '<li>……共 ' + changes.length + ' 处</li>' : '') +
+          '</ul><button class="primary wide" data-do="restoreVersion">恢复到此版本</button><p class="hint">恢复后会立即保存为一个新版本，⌘Z 或在历史里都能再回来。</p>'
+        : '') +
+      '</div>',
+  )
+}
+async function restoreVersion() {
+  if (!viewing) return
+  validate(viewing.project)
+  remember()
+  project = viewing.project
+  saveLabel = '恢复到 ' + viewing.rev
+  modal.close()
+  refresh(true)
+  ensureComponents()
+  await save()
+  toast('已恢复到版本 ' + viewing.rev)
+  viewing = null
 }
 function switchTab(name) {
   tab = name
@@ -666,6 +743,19 @@ function changeProp(input) {
     if (k === 'sceneName') scene.name = v
     else if (k === 'duration') resizeScene(v)
   } else if (k === 'opacity') change(l, local, { opacity: v / 100 })
+  else if (k.startsWith('param:')) {
+    const name = k.slice(6),
+      type = component(l.src)?.mod?.params?.[name]?.type
+    l.props ??= {}
+    l.props[name] =
+      type === 'number'
+        ? +v
+        : type === 'boolean'
+          ? v === 'true'
+          : type === 'numbers'
+            ? String(v).split(/[,，\s]+/).filter(Boolean).map(Number).filter(Number.isFinite)
+            : v
+  }
   else if (transformKeys.includes(k)) change(l, local, { [k]: v })
   else if (/^stop\d+$/.test(k)) l.gradient[Number(k.slice(4))][1] = v
   else if (/^c[0-3]$/.test(k)) {
@@ -1040,6 +1130,7 @@ function loadProject(data) {
   index = indexScenes(data)
   frame = 0
   refresh(true)
+  ensureComponents()
   switchTab('scenes')
 }
 $('#opener').onchange = async (e) => {
@@ -1084,6 +1175,10 @@ async function action(a, el) {
       return history(redo, undo)
     case 'help':
       return help()
+    case 'viewVersion':
+      return viewVersion(el.dataset.rev)
+    case 'restoreVersion':
+      return restoreVersion()
     case 'mark':
       return setMarking(!marking)
     case 'unmark':
@@ -1524,7 +1619,7 @@ $('#strip').onpointerdown = (e) => {
       }
       if (delta === 'in') {
         l.in = clamp(start + diff, 0, l.out - 1)
-        if (l.type === 'video') l.offset = Math.max(0, offset + (l.in - start) * l.speed)
+        if (mediaKind(l) === 'video') l.offset = Math.max(0, offset + (l.in - start) * l.speed)
         delete l.fadeStart
       } else if (delta === 'out') {
         l.out = clamp(end + diff, l.in + 1, scene.n)

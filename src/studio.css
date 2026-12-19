@@ -52,6 +52,8 @@
   --image-fg: #ffdcee;
   --shape-bg: #6b4a24;
   --shape-fg: #ffe2bd;
+  --code-bg: #1f4b63;
+  --code-fg: #cdeeff;
 }
 :root[data-theme='light'] {
   color-scheme: light;
@@ -97,6 +99,8 @@
   --image-fg: #6d1f46;
   --shape-bg: #f8e3c7;
   --shape-fg: #6b3d0b;
+  --code-bg: #d3ecf7;
+  --code-fg: #0b4257;
 }
 :root {
   --timeline: clamp(214px, 30vh, 360px);
@@ -1169,6 +1173,56 @@ select {
   color: var(--accent-text);
   font-size: 12px;
 }
+.field {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+p.error {
+  color: var(--error);
+  font-family: var(--mono);
+}
+/* Version history */
+.version {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 6px 8px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
+}
+.version div {
+  min-width: 0;
+  flex: 1;
+}
+.version b {
+  display: block;
+  font-weight: 500;
+  color: var(--fg-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version small {
+  font: 10.5px var(--mono);
+  color: var(--muted);
+}
+.empty {
+  padding: 12px 6px;
+}
+.changes {
+  max-height: 46vh;
+  overflow: auto;
+  margin: 0 0 12px;
+  padding: 8px 8px 8px 26px;
+  font: 12px/1.7 var(--mono);
+  background: var(--input);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  user-select: text;
+}
 p {
   font-size: 12px;
   line-height: 1.7;
@@ -1399,6 +1453,10 @@ p.keyhint {
   color: var(--image-fg);
   background: var(--image-bg);
 }
+.block.code {
+  color: var(--code-fg);
+  background: var(--code-bg);
+}
 .block:is(.arrow, .rect, .ellipse) {
   color: var(--shape-fg);
   background: var(--shape-bg);
@@ -1409,6 +1467,9 @@ p.keyhint {
 .block.current {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+  /* Above neighbouring bars, with keyframes at its edges left unclipped so they stay grabbable. */
+  z-index: 3;
+  overflow: visible;
 }
 .block:hover {
   filter: brightness(1.08);

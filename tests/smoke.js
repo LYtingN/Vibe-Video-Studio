@@ -11,6 +11,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vvs-smoke-'))
 fs.cpSync('examples/minimal', dir, { recursive: true })
 fs.rmSync(dir + '/exports', { recursive: true, force: true })
 fs.rmSync(dir + '/backups', { recursive: true, force: true })
+fs.rmSync(dir + '/.studio', { recursive: true, force: true })
 const port = String(20000 + Math.floor(Math.random() * 20000))
 const server = spawn(process.execPath, ['server.js', dir], { env: { ...process.env, PORT: port } })
 let browser, page
@@ -28,7 +29,9 @@ try {
     console.log(e)
   })
   page.on('console', (v) => {
-    if (v.type() === 'error') console.log(v.text().slice(0, 150))
+    if (v.type() !== 'error') return
+    console.log(v.text().slice(0, 150))
+    if (v.text().includes('[组件]')) errors.push(v.text())
   })
   page.on('dialog', (d) => d.accept())
   await page.goto('http://127.0.0.1:' + port + '/#B01')
@@ -116,7 +119,6 @@ try {
   const heading = p.scenes[1].layers.find((l) => l.id === 'B01-heading')
   assert.equal(heading.text, 'Same policy, QA')
   assert.equal(heading.keys.length, 2)
-  assert.equal(fs.readdirSync(dir + '/backups').length, 1)
   await page.reload()
   await click('[data-tab=layers]')
   await click('#list [data-layer="B01-heading"]')
@@ -213,6 +215,27 @@ try {
   await until(() => readMarks().length === 0, 'marks were not cleared')
   console.log('Marks: point with note, box, context, CLI removal, render OK')
 
+  // Code components: the inspector is built from the module's params, edits land in layer.props,
+  // and editing a component file on disk reloads it in the open editor.
+  await click('[data-tab=scenes]')
+  await click('[data-scene=C01]')
+  await click('[data-tab=layers]')
+  await click('#list [data-layer="C01-count"]')
+  await loc('[data-prop="param:to"]').fill('50')
+  await page.keyboard.press('Enter')
+  await cmd('save')
+  await page.waitForSelector('#status:not(.dirty)')
+  const counter = JSON.parse(fs.readFileSync(dir + '/project.json')).scenes.find((s) => s.id === 'C01').layers.find((l) => l.id === 'C01-count')
+  assert.equal(counter.props.to, 50)
+  await click('[data-tab=scenes]')
+  await click('[data-scene=B01]')
+  await click('[data-tab=layers]')
+  await click('#list [data-layer="B01-curve"]')
+  const componentFile = dir + '/components/success-curve.js'
+  fs.writeFileSync(componentFile, fs.readFileSync(componentFile, 'utf8').replace("label: '标题'", "label: '图表标题'"))
+  await page.waitForFunction(() => [...document.querySelectorAll('#inspector .field span')].some((s) => s.textContent === '图表标题'))
+  console.log('Component params, save and hot reload OK')
+
   await cmd('rect')
   await cmd('copy')
   await cmd('delete')
@@ -224,16 +247,16 @@ try {
   await cmd('split')
   await click('[name=splitTarget][value=scene]')
   await cmd('doSplit')
-  assert.equal(await read('#count'), '4')
+  assert.equal(await read('#count'), '5')
   await cmd('undo')
-  assert.equal(await read('#count'), '3')
+  assert.equal(await read('#count'), '4')
   await click('[data-tab=scenes]')
   await click('[data-scene=B01]')
   await cmd('hideScene')
-  assert.equal(await read('#count'), '2')
+  assert.equal(await read('#count'), '3')
   assert.match(await read('#sceneTag'), /^B02/)
   await click('[data-do=restoreScene][data-for=B01]')
-  assert.equal(await read('#count'), '3')
+  assert.equal(await read('#count'), '4')
   console.log('Overlays, split, hide and restore scenes OK')
 
   await click('[data-scene=B02]')
@@ -266,6 +289,7 @@ try {
 
   // Drag the arrow's last keyframe (frame 59) back to frame 40; undo puts it back.
   await click('#list [data-layer="B02-arrow"]')
+  await cmd('fit')
   const diamond = await loc('.current.block .diamond[data-k="59"]').boundingBox()
   const unit = await page.evaluate(async () => (await import('/src/timeline.js')).unit)
   await page.mouse.move(diamond.x + diamond.width / 2, diamond.y + diamond.height / 2)
@@ -293,6 +317,29 @@ try {
   assert.match(path.basename(film), /^B02-60fps-/)
   console.log('Scene MP4 export', meta.width, meta.height, meta.nb_frames, 'frames OK')
   assert.deepEqual(errors, [])
+
+  // History: every save and outside edit is a version; restoring saves a new, labelled version.
+  await page.keyboard.press('Escape')
+  await click('[data-tab=history]')
+  await page.waitForSelector('#list .version')
+  assert((await page.locator('#list .version').count()) >= 3)
+  await page.locator('#list .version').last().click()
+  await page.waitForSelector('#modal .changes')
+  await cmd('restoreVersion')
+  await page.waitForSelector('#status:not(.dirty)')
+  const restored = JSON.parse(fs.readFileSync(dir + '/project.json'))
+  assert.equal(restored.scenes[1].layers.find((l) => l.id === 'B01-heading').text, 'Same policy, sim and real')
+  await page.waitForFunction(() => document.querySelector('#list .version b')?.textContent.startsWith('恢复到'))
+  console.log('History panel, diff and restore OK')
+
+  // An HTML generator captured frame by frame into a transparent clip, recorded for vvs regen.
+  const captured = JSON.parse(
+    execFileSync(process.execPath, ['cli/vvs.js', 'capture', dir, '--page', 'generators/title.html', '--duration', '0.5', '--out', 'generated/title.webm'], { encoding: 'utf8' }),
+  )
+  assert.equal(captured.frames, 15)
+  assert.match(captured.asset.generated.by, /^vvs capture --page generators\/title.html/)
+  assert(JSON.parse(fs.readFileSync(dir + '/project.json')).library.some((a) => a.file === 'generated/title.webm'))
+  console.log('HTML generator capture OK')
 
   // vvs render draws frames as the export does, so an agent can look at the result.
   const rendered = JSON.parse(

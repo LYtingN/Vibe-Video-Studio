@@ -7,3 +7,6 @@ examples/*/backups/
 examples/*/.studio/
 examples/*/AGENTS.md
 examples/*/CLAUDE.md
+examples/*/.claude/
+examples/*/.codex/
+examples/*/media/generated/
