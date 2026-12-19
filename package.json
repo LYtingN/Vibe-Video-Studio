@@ -1,0 +1,23 @@
+{
+  "name": "vibe-video-studio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Agent-native video studio for research demo videos",
+  "type": "module",
+  "bin": {
+    "vvs": "cli/vvs.js"
+  },
+  "scripts": {
+    "start": "node cli/vvs.js open examples/minimal",
+    "test": "node tests/unit.js && node tests/smoke.js",
+    "test:unit": "node tests/unit.js",
+    "icons": "node build-icons.js"
+  },
+  "dependencies": {
+    "mediabunny": "1.66.8"
+  },
+  "devDependencies": {
+    "lucide-static": "1.94.0",
+    "playwright-core": "1.66.1"
+  }
+}

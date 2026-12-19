@@ -1,0 +1,184 @@
+// End-to-end check in headless Chrome against a temporary copy of examples/minimal.
+import { chromium } from 'playwright-core'
+import fs from 'node:fs'
+import os from 'node:os'
+import { spawn, execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { validate } from '../src/model.js'
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vvs-smoke-'))
+fs.cpSync('examples/minimal', dir, { recursive: true })
+fs.rmSync(dir + '/exports', { recursive: true, force: true })
+fs.rmSync(dir + '/backups', { recursive: true, force: true })
+const port = String(20000 + Math.floor(Math.random() * 20000))
+const server = spawn(process.execPath, ['server.js', dir], { env: { ...process.env, PORT: port } })
+let browser, page
+try {
+  await new Promise((ok, no) => {
+    server.stdout.once('data', ok)
+    server.once('exit', no)
+  })
+  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
+  page.setDefaultTimeout(6000)
+  const errors = []
+  page.on('pageerror', (e) => {
+    errors.push(e)
+    console.log(e)
+  })
+  page.on('console', (v) => {
+    if (v.type() === 'error') console.log(v.text().slice(0, 150))
+  })
+  page.on('dialog', (d) => d.accept())
+  await page.goto('http://127.0.0.1:' + port + '/#B01')
+  const loc = (s) => page.locator(s).first()
+  const click = (s) => loc(s).click()
+  const cmd = (s) => click('[data-do="' + s + '"]')
+  const read = (s) => loc(s).innerText()
+  const canvas = loc('#canvas')
+  // B01 has a white background, so a painted canvas reads non-black at the corner.
+  await page.waitForFunction(
+    () => document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[0] > 0,
+  )
+
+  const paragraph = 'This work was supported by project MMT-p8-26. We thank Dr. Liu for the discussions and help.'
+  const [wide, narrow] = await page.evaluate(async (text) => {
+    const { paint } = await import('/src/render.js')
+    return [530, 350].map((w) => {
+      const ctx = document.createElement('canvas').getContext('2d')
+      const lines = []
+      ctx.fillText = (word, x, y) => {
+        const point = ctx.getTransform().transformPoint(new DOMPoint(x, y))
+        if (point.y !== lines.at(-1)?.y) lines.push({ y: point.y, left: point.x, words: [] })
+        lines.at(-1).words.push(word)
+        lines.at(-1).right = point.x + ctx.measureText(word).width
+      }
+      paint(ctx, { type: 'text', text, align: 'justify', font: 'Arial', size: 30, weight: 400,
+        x: 0, y: 0, w, h: 400, in: 0, out: 30, opacity: 1, angle: 0 }, 0)
+      return { w, lines }
+    })
+  }, paragraph)
+  assert(narrow.lines.length > wide.lines.length)
+  for (const { w, lines } of [wide, narrow]) {
+    assert.equal(lines.flatMap((l) => l.words).join(' ').replace(/\s+/g, ' '), paragraph)
+    assert(lines.every((l) => Math.abs(l.left) < 0.01 && l.right <= w + 0.01))
+    assert(lines.slice(0, -1).every((l) => Math.abs(l.right - w) < 0.01))
+    assert(lines.at(-1).right < w)
+  }
+  const runs = await page.evaluate(async () => {
+    const { paint } = await import('/src/render.js')
+    const ctx = document.createElement('canvas').getContext('2d')
+    const result = []
+    ctx.fillText = (text, x, y) => {
+      const point = ctx.getTransform().transformPoint({ x, y })
+      result.push({ text, x: point.x, y: point.y, width: ctx.measureText(text).width })
+    }
+    paint(ctx, {
+      type: 'text', text: 'First^{1,2,4,5}, Second^{3}', font: 'Arial', weight: 500, size: 40,
+      x: 0, y: 0, w: 180, h: 64, angle: 0, opacity: 1, align: 'left', naturalFit: true,
+    }, 0)
+    return result
+  })
+  assert.deepEqual(runs.map((r) => r.text), ['First', '1,2,4,5', ', Second', '3'])
+  assert(runs[1].x > runs[0].width && runs[1].y < runs[0].y)
+  assert(runs[2].y === runs[0].y && runs[3].y === runs[1].y)
+  assert(runs[3].x + runs[3].width <= 181)
+  console.log('Text layout: justify, affiliations superscripts, fit OK')
+
+  // Drag the B01 heading, undo/redo, then keyframe it across two frames.
+  const rect = await canvas.boundingBox()
+  const x = rect.x + rect.width * 0.5,
+    y = rect.y + rect.height * 0.153
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 40, y + 15, { steps: 6 })
+  await page.mouse.up()
+  assert.equal(await loc('textarea').inputValue(), 'Same policy, sim and real')
+  const pos = +(await loc('[data-prop="x"]').inputValue())
+  assert(pos > 60)
+  await cmd('undo')
+  assert.equal(await loc('[data-prop="x"]').inputValue(), '60')
+  await cmd('redo')
+  assert.equal(+(await loc('[data-prop="x"]').inputValue()), pos)
+  await loc('textarea').fill('Same policy, QA')
+  await page.keyboard.press('Tab')
+  await cmd('key')
+  await cmd('forth')
+  await cmd('forth')
+  await loc('[data-prop=x]').fill('600')
+  await page.keyboard.press('Enter')
+  await cmd('back')
+  assert.equal(+(await loc('[data-prop=x]').inputValue()), (pos + 600) / 2)
+  await cmd('save')
+  await page.waitForSelector('#status:not(.dirty)')
+  const p = validate(JSON.parse(fs.readFileSync(dir + '/project.json')))
+  const heading = p.scenes[1].layers.find((l) => l.id === 'B01-heading')
+  assert.equal(heading.text, 'Same policy, QA')
+  assert.equal(heading.keys.length, 2)
+  assert.equal(fs.readdirSync(dir + '/backups').length, 1)
+  await page.reload()
+  await click('[data-tab=layers]')
+  await click('#list [data-layer="B01-heading"]')
+  assert.equal(await loc('textarea').inputValue(), 'Same policy, QA')
+  console.log('Drag, undo/redo, keyframe interpolation, save + reload OK')
+
+  await cmd('rect')
+  await cmd('copy')
+  await cmd('delete')
+  await cmd('arrow')
+  await cmd('ellipse')
+  await cmd('text')
+  await page.keyboard.type('TEST')
+  await page.keyboard.press('Escape')
+  await cmd('split')
+  assert.equal(await read('#count'), '4')
+  await cmd('undo')
+  assert.equal(await read('#count'), '3')
+  await click('[data-tab=scenes]')
+  await click('[data-scene=B01]')
+  await cmd('hideScene')
+  assert.equal(await read('#count'), '2')
+  assert.match(await read('#sceneTag'), /^B02/)
+  await click('[data-do=restoreScene][data-for=B01]')
+  assert.equal(await read('#count'), '3')
+  console.log('Overlays, split, hide and restore scenes OK')
+
+  await click('[data-scene=B02]')
+  await cmd('play')
+  await page.waitForTimeout(600)
+  await cmd('play')
+  assert(await loc('[data-do="compare"]').isHidden())
+  await click('[data-tab=layers]')
+  await click('#list [data-layer="B02-video"]')
+  await cmd('replace')
+  await click('.asset[data-asset="0"]')
+  await cmd('use-replace')
+  assert.equal(await read('.source'), p.library[0].file)
+  await cmd('undo')
+  await loc('#importer').setInputFiles(dir + '/media/lab-logo.png')
+  await page.waitForSelector('.assets .asset:nth-child(4)')
+  console.log('Playback, hidden reference button, replace and import OK')
+
+  await cmd('export')
+  await loc('#extent').selectOption('scene')
+  await loc('#quality').selectOption('720')
+  await cmd('render')
+  await page.waitForSelector('.dlgbody a', { timeout: 25000 })
+  const film = dir + '/exports/' + fs.readdirSync(dir + '/exports')[0]
+  const meta = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', film])).streams[0]
+  assert.equal(meta.height, 720)
+  assert.equal(+meta.nb_frames, p.scenes.find((s) => s.id === 'B02').n)
+  console.log('Scene MP4 export', meta.width, meta.height, meta.nb_frames, 'frames OK')
+  assert.deepEqual(errors, [])
+} catch (e) {
+  if (page) {
+    await page.screenshot({ path: path.join(os.tmpdir(), 'vvs-smoke-error.png') })
+    console.log(await page.locator('#modal').textContent())
+  }
+  throw e
+} finally {
+  await browser?.close()
+  server.kill()
+  fs.rmSync(dir, { recursive: true, force: true })
+}

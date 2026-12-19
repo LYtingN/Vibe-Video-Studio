@@ -1,0 +1,1223 @@
+import {
+  W,
+  H,
+  clamp,
+  uid,
+  tc,
+  active,
+  at,
+  transform,
+  transformKeys,
+  change,
+  setKey,
+  cutLayer,
+  indexScenes,
+  validate,
+} from './model.js'
+import { Preview, mediaURL } from './render.js'
+import { $, btn, icon, icons, names, esc, decorate, library, inspector } from './ui.js'
+import * as tl from './timeline.js'
+decorate()
+const modal = $('#modal'),
+  list = $('#list'),
+  query = $('#query'),
+  box = $('#box'),
+  screen = $('#screen')
+let toastTimer
+function toast(text, ms = 2600) {
+  $('#toast').textContent = text
+  $('#toast').classList.add('show')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => $('#toast').classList.remove('show'), ms)
+}
+async function request(url, body) {
+  const r = await fetch(url, body ? { method: 'POST', headers: { 'X-Studio': 'vvs' }, body } : undefined)
+  const result = await r.json()
+  if (!r.ok) throw Error(result.error || '读取失败')
+  return result
+}
+let { project, revision, folder } = await request('/api/project')
+validate(project)
+// Canvas does not repaint automatically when a font finishes loading.
+await document.fonts.load('600 60px "Source Sans 3"').catch(() => toast('封面字体加载失败，预览使用备用字体'))
+let index = indexScenes(project),
+  frame = 0,
+  scene,
+  local,
+  entry,
+  selected = '',
+  tab = 'scenes',
+  comparing = false,
+  playing = false
+let replacing = false,
+  dirty = false,
+  saving = false,
+  playStart = 0,
+  playFrame = 0,
+  raf,
+  dragging = false
+const folded = new Set(),
+  undo = [],
+  redo = [],
+  preview = new Preview($('#canvas'), toast)
+const layer = () => scene.layers.find((l) => l.id === selected)
+const rate = () => +$('#rate').value
+const button = (action) => $('[data-do="' + action + '"]')
+const loc = (f) => index.list.find((o) => o.end > f) || index.list.at(-1)
+const snapshot = () => ({ data: JSON.stringify(project), frame, selected })
+// Optional reference cut (project.reference) shown by the V comparison; scene.ref is its frame offset.
+const sourceRef = () => ({
+  type: 'video',
+  file: project.reference,
+  offset: scene.ref ?? 0,
+  in: 0,
+  out: scene.n,
+  speed: 1,
+  x: 0,
+  y: 0,
+  w: W,
+  h: H,
+  angle: 0,
+  opacity: 1,
+})
+function status() {
+  $('#status').innerHTML =
+    icon(dirty ? 'circle-dot' : 'check-check') + (saving ? '正在保存' : dirty ? '未保存' : '已保存')
+  $('#status').classList.toggle('dirty', dirty)
+  $('#projectTitle').textContent = project.name + ' 工程'
+  button('compare').hidden = !project.reference
+  button('undo').disabled = !undo.length
+  button('redo').disabled = !redo.length
+}
+function remember() {
+  undo.push(snapshot())
+  if (undo.length > 90) undo.shift()
+  redo.length = 0
+  dirty = true
+  status()
+}
+function history(from, to) {
+  if (!from.length) return
+  to.push(snapshot())
+  const item = from.pop()
+  project = JSON.parse(item.data)
+  selected = item.selected
+  frame = item.frame
+  dirty = true
+  refresh(true)
+}
+async function save() {
+  if (saving) return
+  validate(project)
+  const data = JSON.stringify(project)
+  saving = true
+  status()
+  try {
+    const result = await request('/api/save', JSON.stringify({ project, revision }))
+    revision = result.revision
+    dirty = data !== JSON.stringify(project)
+    toast('已写入 ' + folder + '/project.json')
+  } finally {
+    saving = false
+    status()
+  }
+}
+window.onbeforeunload = (e) => {
+  if (dirty || saving || exportJob) {
+    e.preventDefault()
+    e.returnValue = true
+  }
+}
+function draw() {
+  preview.update(comparing ? [sourceRef()] : scene.layers, local, project.library, playing, rate())
+  if (playing && !comparing && entry.end - frame <= 24 * rate()) {
+    const next = index.list[index.list.indexOf(entry) + 1]
+    if (next) preview.prepare(scene, next.s, project.library)
+  }
+}
+preview.redraw = () => {
+  if (!playing) draw()
+}
+function selection() {
+  const l = layer()
+  box.hidden = !!(!l || !active(l, local) || comparing || playing || l.locked)
+  if (box.hidden) return
+  const p = at(l, local)
+  Object.assign(box.style, {
+    left: (p.x / W) * 100 + '%',
+    top: (p.y / H) * 100 + '%',
+    width: (p.w / W) * 100 + '%',
+    height: (p.h / H) * 100 + '%',
+    transform: 'rotate(' + p.angle + 'deg)',
+  })
+}
+function updateList(reveal = false) {
+  const y = list.scrollTop
+  library(project, scene, selected, tab, query.value, folded)
+  list.scrollTop = y
+  if (reveal) $('#list .selected')?.scrollIntoView({ block: 'nearest' })
+}
+function props() {
+  inspector(scene, layer(), local, project, entry.start, index.list.indexOf(entry), index.list.length)
+  button('key').disabled = !layer() || layer().locked || !active(layer(), local)
+  button('split').disabled = local === 0
+  button('delete').disabled = !!layer()?.locked
+}
+function time() {
+  button('split').disabled = local === 0
+  $('#clock').textContent = tc(frame)
+  $('#duration').textContent = '/ ' + tc(index.total)
+  tl.cursor(frame, !dragging)
+}
+function locate() {
+  frame = clamp(Math.round(frame), 0, index.total - 1)
+  entry = loc(frame)
+  scene = entry.s
+  local = frame - entry.start
+}
+function refresh(reveal = false) {
+  index = indexScenes(project)
+  locate()
+  if (!layer()) selected = ''
+  if (reveal) folded.delete(scene.chapter)
+  updateList(reveal)
+  props()
+  tl.timeline(index, scene, selected)
+  time()
+  selection()
+  draw()
+  status()
+  if (reveal) {
+    tl.center(frame)
+    tl.focusTrack()
+  }
+}
+function seek(f, reveal = false) {
+  const prev = scene
+  frame = f
+  locate()
+  if (prev !== scene) {
+    selected = ''
+    replacing = false
+    folded.delete(scene.chapter)
+    $('#inspector').scrollTop = 0
+    $('#scroll').scrollTop = 0
+    updateList(true)
+    props()
+    tl.timeline(index, scene, selected)
+  } else if (!playing && !dragging) props()
+  time()
+  draw()
+  selection()
+  if (reveal) tl.center(frame)
+}
+function jumpTo(s, mid = false) {
+  compare(false)
+  selected = ''
+  replacing = false
+  frame = index.list.find((o) => o.s === s).start + (mid ? Math.floor(s.n / 2) : 0)
+  $('#inspector').scrollTop = 0
+  $('#scroll').scrollTop = 0
+  refresh(true)
+}
+function select(id, go = false) {
+  compare(false)
+  if (id !== selected) {
+    $('#inspector').scrollTop = 0
+    replacing = false
+  }
+  selected = id
+  const l = layer()
+  if (go && l && (local < l.in || local >= l.out)) {
+    frame = entry.start + Math.floor((l.in + l.out - 1) / 2)
+    locate()
+  }
+  updateList()
+  props()
+  tl.timeline(index, scene, selected)
+  tl.focusTrack()
+  time()
+  selection()
+  draw()
+}
+function switchTab(name) {
+  tab = name
+  query.value = ''
+  list.scrollTop = 0
+  if (name !== 'media') replacing = false
+  updateList(true)
+}
+function compare(value) {
+  if (value && !project.reference) return toast('工程未设置 reference 原片，无法对照')
+  comparing = value
+  $('#comparing').hidden = !value
+  button('compare').classList.toggle('active', value)
+  if (scene) {
+    draw()
+    selection()
+  }
+}
+function pause() {
+  if (!playing) return
+  playing = false
+  cancelAnimationFrame(raf)
+  preview.stop()
+  button('play').innerHTML = icon('play')
+  draw()
+  selection()
+  props()
+}
+function tick(now) {
+  if (!playing) return
+  const f = playFrame + Math.floor((now - playStart) * 0.03 * rate())
+  if (f >= index.total) {
+    pause()
+    seek(index.total - 1)
+    return
+  }
+  if (frame !== f) seek(f)
+  else draw()
+  raf = requestAnimationFrame(tick)
+}
+function play() {
+  if (playing) return pause()
+  if (frame >= index.total - 1) seek(0)
+  playStart = performance.now()
+  playFrame = frame
+  playing = true
+  button('play').innerHTML = icon('pause')
+  selection()
+  raf = requestAnimationFrame(tick)
+}
+$('#rate').onchange = () => {
+  playStart = performance.now()
+  playFrame = frame
+  preview.stop()
+}
+function add(type, a) {
+  const defaults = {
+    text: {
+      w: 850,
+      h: 124,
+      text: '双击编辑文字',
+      size: 76,
+      font: 'Arial',
+      weight: 600,
+      align: 'center',
+      stroke: 5,
+      strokeColor: '#10171d',
+      color: '#ffffff',
+    },
+    rect: { w: 420, h: 230, line: 7, color: '#27b9ff' },
+    ellipse: { w: 250, h: 250, line: 7, color: '#27b9ff' },
+    arrow: { w: 330, h: 52, line: 12, color: '#27b9ff', angle: -30 },
+  }
+  let values = defaults[type]
+  if (a) {
+    const scale = Math.min(680 / a.w, 500 / a.h)
+    values = {
+      file: a.file,
+      w: Math.round(a.w * scale),
+      h: Math.round(a.h * scale),
+      name: a.file.split('/').at(-1),
+      ...(type === 'video' ? { offset: 0, speed: 1 } : {}),
+    }
+  }
+  const l = {
+    id: uid(),
+    type,
+    name: names[type] + ' ' + (scene.layers.length + 1),
+    x: Math.round((W - values.w) / 2),
+    y: Math.round((H - values.h) / 2),
+    angle: 0,
+    opacity: 1,
+    in: local,
+    out: scene.n,
+    ...values,
+  }
+  remember()
+  scene.layers.push(l)
+  select(l.id)
+  if (type === 'text') {
+    $('textarea').focus()
+    $('textarea').select()
+  }
+}
+function keyframe() {
+  const l = layer()
+  if (!l || l.locked || !active(l, local)) return
+  remember()
+  if (l.keys?.some((k) => k.t === local)) {
+    const val = transform(at(l, local))
+    l.keys = l.keys.filter((k) => k.t !== local)
+    if (!l.keys.length) Object.assign(l, val)
+  } else setKey(l, local, {})
+  refresh()
+}
+function newID() {
+  let i = 1
+  while (project.scenes.some((s) => s.id === 'X' + String(i).padStart(2, '0'))) i++
+  return 'X' + String(i).padStart(2, '0')
+}
+function copyScene() {
+  const s = structuredClone(scene)
+  s.id = newID()
+  s.name += ' 副本'
+  s.layers.forEach((l) => (l.id = uid()))
+  return s
+}
+function split() {
+  if (!local) return
+  remember()
+  const s = copyScene()
+  if (s.ref != null) s.ref += local
+  s.name = scene.name + ' · 后段'
+  s.n -= local
+  s.layers = s.layers.map((l) => cutLayer(l, local, scene.n)).filter(Boolean)
+  scene.layers = scene.layers.map((l) => cutLayer(l, 0, local)).filter(Boolean)
+  scene.n = local
+  project.scenes.splice(project.scenes.indexOf(scene) + 1, 0, s)
+  selected = ''
+  refresh(true)
+}
+function resizeScene(n) {
+  const old = scene.n
+  if (n < old && scene.layers.some((l) => l.in >= n) && !confirm('缩短片段会移除范围外的图层，继续吗？'))
+    return
+  scene.layers = scene.layers.filter((l) => l.in < n)
+  for (const l of scene.layers) {
+    if (l.out === old || l.out > n) l.out = n
+    if (l.keys) l.keys = l.keys.filter((k) => k.t < n)
+  }
+  scene.n = n
+  frame = entry.start + Math.min(n - 1, local)
+}
+function changeProp(input) {
+  const k = input.dataset.prop,
+    l = layer()
+  if (!k || input.disabled || (input.type === 'number' && input.value === '')) return
+  let v = input.type === 'number' ? clamp(+input.value, +input.min, +input.max) : input.value
+  if (input.step === '1') v = Math.round(v)
+  if (!l) {
+    if (k === 'sceneName') scene.name = v
+    else if (k === 'duration') resizeScene(v)
+  } else if (k === 'opacity') change(l, local, { opacity: v / 100 })
+  else if (transformKeys.includes(k)) change(l, local, { [k]: v })
+  else if (/^stop\d+$/.test(k)) l.gradient[Number(k.slice(4))][1] = v
+  else if (/^c[0-3]$/.test(k)) {
+    const a = project.library.find((a) => a.file === l.file)
+    l.crop ??= [0, 0, a.w, a.h]
+    l.crop[+k[1]] = v
+    l.crop[2] = Math.min(l.crop[2], a.w - l.crop[0])
+    l.crop[3] = Math.min(l.crop[3], a.h - l.crop[1])
+  } else {
+    if (k === 'fadeIn' || k === 'in') delete l.fadeStart
+    if (k === 'fadeOut' || k === 'out') delete l.fadeEnd
+    if (k === 'weight') v = +v
+    if (k === 'fill') v = v === 'true'
+    if ((k === 'size' || k === 'lineHeight') && !l.keys?.length) {
+      const lines = l.text.split('\n').length
+      const size = k === 'size' ? v : l.size
+      const lineHeight = lines === 1 && l.align !== 'justify' ? 1.2 : k === 'lineHeight' ? v : l.lineHeight ?? 1.2
+      const h = Math.max(l.h, Math.ceil(size * lines * lineHeight))
+      l.y -= (h - l.h) / 2
+      l.h = h
+    }
+    l[k] = v
+  }
+}
+const panel = $('#inspector')
+panel.addEventListener('focusin', (e) => {
+  if (e.target.dataset.prop) {
+    pause()
+    compare(false)
+  }
+})
+panel.addEventListener('input', (e) => {
+  const el = e.target
+  if (!el.dataset.prop || el.dataset.prop === 'duration') return
+  if (!el.dataset.editing) {
+    remember()
+    el.dataset.editing = 'true'
+  }
+  changeProp(el)
+  draw()
+  selection()
+})
+panel.addEventListener('change', (e) => {
+  const el = e.target
+  if (!el.dataset.prop) return
+  if (!el.dataset.editing) remember()
+  changeProp(el)
+  delete el.dataset.editing
+  // Keep this form mounted so a blur does not swallow the next click or Tab.
+  index = indexScenes(project)
+  locate()
+  const l = layer()
+  if (el.dataset.prop === 'align') props()
+  if (l && (el.dataset.prop === 'in' || el.dataset.prop === 'out')) {
+    frame = entry.start + clamp(local, l.in, l.out - 1)
+    locate()
+  }
+  if (el.type === 'number') {
+    if (el.dataset.prop === 'duration') {
+      el.value = scene.n
+      props()
+    } else if (l) {
+      const p = at(l, local)
+      const read = (k) => panel.querySelector('[data-prop="' + k + '"]')
+      for (const key of [
+        ...transformKeys,
+        'in',
+        'out',
+        'size',
+        'lineHeight',
+        'speed',
+        'offset',
+        'fadeIn',
+        'fadeOut',
+        'stroke',
+        'line',
+        'radius',
+      ]) {
+        const input = read(key)
+        if (input && input.type === 'number' && p[key] != null)
+          input.value = Math.round(p[key] * (key === 'opacity' ? 100 : 1) * 100) / 100
+      }
+      read('in').max = l.out - 1
+      read('out').min = l.in + 1
+      if (l.crop) l.crop.forEach((v, i) => (read('c' + i).value = v))
+      if (el.value === '') props()
+    }
+  }
+  updateList()
+  tl.timeline(index, scene, selected)
+  time()
+  selection()
+  draw()
+  status()
+})
+function showDialog(title, content) {
+  modal.innerHTML =
+    '<div class="dlghead"><strong>' +
+    esc(title) +
+    '</strong><div class="spacer"></div>' +
+    btn('close', 'x', '关闭') +
+    '</div>' +
+    content
+  if (!modal.open) modal.showModal()
+}
+let exportJob = null
+function exportDialog() {
+  showDialog(
+    '导出 MP4',
+    '<div class="dlgbody"><p>导出范围</p><select id="extent"><option value="all">完整工程 · ' +
+      tc(index.total) +
+      '</option><option value="scene">当前片段 · ' +
+      esc(scene.id + ' ' + scene.name) +
+      '</option><option value="chapter">当前章节 · ' +
+      esc(scene.chapter) +
+      '</option></select><p>输出尺寸</p><select id="quality"><option value="1080">1920 × 1080　全高清</option><option value="720">1280 × 720　预览</option></select><p>H.264　·　30 fps　·　无音轨</p><p>文件写入工程的 exports 文件夹。导出期间请保持页面打开。</p><button class="primary wide" data-do="render">开始导出</button></div>',
+  )
+}
+async function render() {
+  if (exportJob) return
+  const scope = $('#extent').value,
+    height = +$('#quality').value
+  const scenes =
+    scope === 'all'
+      ? project.scenes
+      : scope === 'chapter'
+        ? project.scenes.filter((s) => s.chapter === scene.chapter)
+        : [scene]
+  const name =
+    project.name + '-' + (scope === 'all' ? 'full' : scope === 'chapter' ? scene.chapter : scene.id) + '.mp4'
+  exportJob = new AbortController()
+  showDialog(
+    '正在导出',
+    '<div class="dlgbody"><progress max="1" value="0"></progress><p id="progress">准备素材…</p><button data-do="close" class="wide secondary">取消导出</button></div>',
+  )
+  const { signal } = exportJob
+  try {
+    const { encode } = await import('./export.js')
+    const blob = await encode(
+      project,
+      scenes,
+      height,
+      (done, total, id) => {
+        $('progress').value = done / total
+        $('#progress').textContent =
+          id + '  ·  ' + done + ' / ' + total + ' 帧　' + Math.floor((done / total) * 100) + '%'
+      },
+      signal,
+    )
+    signal.throwIfAborted()
+    $('#progress').textContent = '写入文件…'
+    const r = await request('/api/export?name=' + encodeURIComponent(name), blob)
+    showDialog(
+      '导出完成',
+      '<div class="dlgbody"><p>' +
+        esc(r.file) +
+        '</p><a class="primary wide" href="/' +
+        encodeURI(r.file) +
+        '" target="_blank" rel="noopener">查看成片</a></div>',
+    )
+  } catch (e) {
+    if (signal.aborted) {
+      modal.close()
+      toast('已取消导出')
+    } else showDialog('导出失败', '<div class="dlgbody"><p>' + esc(e.message) + '</p></div>')
+  } finally {
+    exportJob = null
+  }
+}
+modal.oncancel = (e) => {
+  if (exportJob) {
+    e.preventDefault()
+    exportJob.abort()
+  }
+}
+function useAsset(a, how) {
+  if (how === 'replace') {
+    const l = layer()
+    if (!l || l.locked || !l.file) return
+    remember()
+    l.type = a.type
+    l.file = a.file
+    l.name = a.file.split('/').pop()
+    delete l.crop
+    delete l.blend
+    l.offset = 0
+    l.speed = 1
+    replacing = false
+    refresh()
+  } else if (how === 'insert') {
+    remember()
+    const s = {
+      id: newID(),
+      name: a.file.split('/').pop(),
+      chapter: scene.chapter,
+      ref: scene.ref,
+      kind: '新增素材',
+      n: a.frames || 90,
+      desc: '独立素材片段。',
+      thumb: a.thumb,
+      layers: [],
+    }
+    const r = Math.min(W / a.w, H / a.h)
+    s.layers.push({
+      id: uid(),
+      type: a.type,
+      name: s.name,
+      file: a.file,
+      x: (W - a.w * r) / 2,
+      y: (H - a.h * r) / 2,
+      w: a.w * r,
+      h: a.h * r,
+      angle: 0,
+      opacity: 1,
+      offset: 0,
+      speed: 1,
+      in: 0,
+      out: s.n,
+    })
+    project.scenes.splice(project.scenes.indexOf(scene) + 1, 0, s)
+    index = indexScenes(project)
+    jumpTo(s)
+    switchTab('scenes')
+  } else add(a.type, a)
+}
+function assetDialog(idx) {
+  const a = project.library[idx]
+  const tag =
+    a.type === 'image'
+      ? '<img src="' + mediaURL(a.file) + '">'
+      : '<video muted controls playsinline src="' + mediaURL(a.file) + '"></video>'
+  showDialog(
+    a.file.split('/').at(-1),
+    '<div class="dlgbody" data-idx="' +
+      idx +
+      '">' +
+      tag +
+      '<p>' +
+      a.w +
+      ' × ' +
+      a.h +
+      (a.frames ? '　·　' + tc(a.frames) : '') +
+      '</p>' +
+      (layer()?.file && !layer().locked
+        ? '<button class="wide ' +
+          (replacing ? 'primary' : 'secondary') +
+          '" data-do="use-replace">替换「' +
+          esc(layer().name) +
+          '」</button>'
+        : '') +
+      '<button class="wide ' +
+      (!replacing ? 'primary' : 'secondary') +
+      '" data-do="use-add">添加为新图层</button><button class="wide secondary" data-do="use-insert">插入为下一片段</button></div>',
+  )
+}
+async function importAsset(file) {
+  const url = URL.createObjectURL(file),
+    isVideo = /\.(mp4|webm|mov)$/i.test(file.name)
+  const el = document.createElement(isVideo ? 'video' : 'img')
+  try {
+    await new Promise((resolve, reject) => {
+      el.onerror = () => reject(Error('无法解码 ' + file.name))
+      if (isVideo) {
+        el.preload = 'metadata'
+        el.onloadedmetadata = resolve
+      } else el.onload = resolve
+      el.src = url
+    })
+    if (isVideo && (!isFinite(el.duration) || el.duration <= 0)) throw Error('无效时长')
+    const r = await request('/api/import?name=' + encodeURIComponent(file.name), file)
+    remember()
+    project.library.unshift({
+      file: r.file,
+      type: isVideo ? 'video' : 'image',
+      w: el.videoWidth || el.naturalWidth,
+      h: el.videoHeight || el.naturalHeight,
+      frames: isVideo ? Math.max(1, Math.round(el.duration * 30)) : 0,
+    })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+$('#importer').onchange = async (e) => {
+  const files = [...e.target.files]
+  e.target.value = ''
+  for (const f of files) {
+    try {
+      await importAsset(f)
+      switchTab('media')
+      toast('素材已加入，点击素材即可使用')
+    } catch (error) {
+      toast(error.message)
+    }
+  }
+}
+function loadProject(data) {
+  validate(data)
+  if (!confirm('在编辑器中载入此工程？未保存的修改可通过撤销恢复，保存后才会写入磁盘。')) return
+  remember()
+  compare(false)
+  project = data
+  selected = ''
+  index = indexScenes(data)
+  frame = 0
+  refresh(true)
+  switchTab('scenes')
+}
+$('#opener').onchange = async (e) => {
+  try {
+    if (e.target.files.length) loadProject(JSON.parse(await e.target.files[0].text()))
+  } catch (error) {
+    toast(error.message)
+  }
+  e.target.value = ''
+}
+function help() {
+  showDialog(
+    '操作指南',
+    '<div class="dlgbody help"><p>点击左边片段定位到中间帧。点击画布选择图层，拖动定位，缩放手柄默认等比，按 Shift 可自由缩放。双击文字修改内容。</p><p>按 K 在当前帧添加变换关键帧，再移到下一帧或指定时间调整位置，自动生成关键帧。拖时间条两端修剪图层。</p><p>时间码按 分 : 秒 : 帧 显示。片段和图层的结束帧不参与显示。影片竖线可拖动定位。</p><p>空格　播放或暂停<br>← / →　逐帧　　Shift + ← / →　逐秒<br>T　文字　　G　辅助线　　V　对照原片<br>⌘S　保存　　⌘Z　撤销　　⇧⌘Z　重做<br>⌘D　复制　　S　拆分片段　　K　关键帧</p></div>',
+  )
+}
+async function action(a, el) {
+  if (a === 'play') return play()
+  if (a === 'close') {
+    if (exportJob) exportJob.abort()
+    else modal.close()
+    return
+  }
+  if (a === 'save') return save()
+  if (a === 'fullscreen')
+    return document.fullscreenElement ? document.exitFullscreen() : $('#monitor').requestFullscreen()
+  pause()
+  const l = layer(),
+    i = scene.layers.indexOf(l),
+    idx = project.scenes.indexOf(scene)
+  if (a.startsWith('use-')) {
+    const asset = project.library[+$('.dlgbody').dataset.idx]
+    modal.close()
+    useAsset(asset, a.slice(4))
+    return
+  }
+  if (['arrow', 'rect', 'ellipse', 'text'].includes(a)) return add(a)
+  switch (a) {
+    case 'undo':
+      return history(undo, redo)
+    case 'redo':
+      return history(redo, undo)
+    case 'help':
+      return help()
+    case 'guides':
+      $('#guides').hidden = !$('#guides').hidden
+      button(a).classList.toggle('active', !$('#guides').hidden)
+      return
+    case 'compare':
+      return compare(!comparing)
+    case 'prev':
+      return jumpTo(index.list[Math.max(0, index.list.indexOf(entry) - 1)].s)
+    case 'next':
+      return jumpTo((index.list[index.list.indexOf(entry) + 1] || entry).s)
+    case 'back':
+      return seek(frame - 1)
+    case 'forth':
+      return seek(frame + 1)
+    case 'jump': {
+      const raw = prompt('输入 分:秒:帧，或输入秒数', tc(frame))
+      if (!raw) return
+      const parts = raw.split(/[:：]/).map(Number)
+      const dest = parts.length === 1 ? parts[0] * 30 : parts[0] * 1800 + parts[1] * 30 + (parts[2] || 0)
+      if (!isFinite(dest)) return toast('时间码无效')
+      return seek(dest, true)
+    }
+    case 'key':
+      return keyframe()
+    case 'prevkey':
+    case 'nextkey': {
+      const key =
+        a === 'prevkey'
+          ? l.keys?.findLast((k) => k.t < local && k.t >= l.in)
+          : l.keys?.find((k) => k.t > local && k.t < l.out)
+      if (key) seek(entry.start + key.t, true)
+      else toast('没有更多关键帧')
+      return
+    }
+    case 'eye':
+    case 'lock': {
+      const target = scene.layers.find((o) => o.id === el.dataset.for)
+      if (!target) return
+      remember()
+      const k = a === 'eye' ? 'hidden' : 'locked'
+      target[k] = !target[k]
+      refresh()
+      return
+    }
+    case 'split':
+      return split()
+    case 'copy':
+      remember()
+      if (l) {
+        const dup = structuredClone(l)
+        dup.id = uid()
+        dup.locked = false
+        dup.name += ' 副本'
+        for (const p of [dup, ...(dup.keys || [])]) {
+          p.x += 28
+          p.y += 28
+        }
+        scene.layers.splice(i + 1, 0, dup)
+        select(dup.id)
+      } else {
+        const copy = copyScene()
+        project.scenes.splice(idx + 1, 0, copy)
+        index = indexScenes(project)
+        jumpTo(copy)
+      }
+      return
+    case 'hideScene':
+      if (index.list.length === 1) return toast('至少保留一个可见片段')
+      remember()
+      scene.hidden = true
+      selected = ''
+      frame = entry.start
+      refresh(true)
+      return
+    case 'restoreScene': {
+      const restored = project.scenes.find((s) => s.id === el.dataset.for && s.hidden)
+      if (!restored) return
+      remember()
+      delete restored.hidden
+      index = indexScenes(project)
+      jumpTo(restored, true)
+      return
+    }
+    case 'delete':
+      if (l) {
+        if (l.locked) return toast('请先解锁图层')
+        remember()
+        scene.layers.splice(i, 1)
+        select('')
+      } else {
+        if (index.list.length === 1) return toast('至少保留一个可见片段')
+        if (!confirm('删除片段 ' + scene.id + ' 和其中的所有图层？')) return
+        remember()
+        project.scenes.splice(idx, 1)
+        frame = entry.start
+        refresh(true)
+      }
+      return
+    case 'earlier':
+    case 'later': {
+      const other = index.list[index.list.indexOf(entry) + (a === 'earlier' ? -1 : 1)]
+      if (!other) return
+      remember()
+      project.scenes[project.scenes.indexOf(other.s)] = scene
+      project.scenes[idx] = other.s
+      index = indexScenes(project)
+      jumpTo(scene, true)
+      return
+    }
+    case 'up':
+    case 'down': {
+      const dest = i + (a === 'up' ? 1 : -1)
+      if (!scene.layers[dest]) return
+      remember()
+      scene.layers.splice(i, 1)
+      scene.layers.splice(dest, 0, l)
+      refresh()
+      tl.focusTrack()
+      return
+    }
+    case 'layerProps':
+      return select(
+        scene.layers.findLast((o) => !o.locked && active(o, local))?.id || scene.layers.at(-1)?.id,
+      )
+    case 'sceneProps':
+      return select('')
+    case 'layers':
+    case 'media':
+      replacing = false
+      return switchTab(a)
+    case 'import':
+      return $('#importer').click()
+    case 'replace':
+      replacing = true
+      switchTab('media')
+      toast('点击素材，再选择替换当前图层')
+      return
+    case 'uncrop':
+      remember()
+      delete l.crop
+      refresh()
+      return
+    case 'fold':
+      if (folded.size) folded.clear()
+      else Object.keys(project.chapters).forEach((c) => folded.add(c))
+      updateList()
+      return
+    case 'in':
+    case 'out':
+    case 'fit': {
+      const z = $('#zoom')
+      z.value = a === 'fit' ? 0 : +z.value + (a === 'in' ? 8 : -8)
+      z.oninput()
+      return
+    }
+    case 'open':
+      return $('#opener').click()
+    case 'rename': {
+      const newName = prompt('工程名称', project.name)?.trim()
+      if (newName) {
+        remember()
+        project.name = newName.slice(0, 55)
+        status()
+      }
+      return
+    }
+    case 'download': {
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(
+        new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }),
+      )
+      link.download = project.name + '.json'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 2000)
+      return
+    }
+    case 'export':
+      return exportDialog()
+    case 'render':
+      return render()
+  }
+}
+function run(a, el) {
+  action(a, el).catch((e) => {
+    console.error(e)
+    toast(e.message, 6000)
+  })
+}
+query.oninput = () => {
+  folded.clear()
+  updateList()
+  list.scrollTop = 0
+}
+document.addEventListener('click', (e) => {
+  const item = e.target.closest('[data-do],[data-tab],[data-scene],[data-ch],[data-layer],[data-asset]')
+  if (!e.target.closest('#projectMenu summary')) $('#projectMenu').open = false
+  if (!item) return
+  const d = item.dataset
+  if (d.do) return run(d.do, item)
+  if (d.tab) return switchTab(d.tab)
+  if (d.ch) {
+    if (folded.has(d.ch)) folded.delete(d.ch)
+    else folded.add(d.ch)
+    return updateList()
+  }
+  pause()
+  if (d.scene)
+    return jumpTo(
+      project.scenes.find((s) => s.id === d.scene),
+      true,
+    )
+  if (d.layer) return select(d.layer, true)
+  if (d.asset != null) return assetDialog(+d.asset)
+})
+document.addEventListener('keydown', (e) => {
+  if (modal.open) return
+  const k = e.key.toLowerCase(),
+    cmd = e.ctrlKey || e.metaKey
+  if (cmd && k === 's') {
+    e.preventDefault()
+    document.activeElement.blur()
+    return run('save')
+  }
+  if (e.target.closest('input:not([type=range]),textarea,select,[contenteditable]')) {
+    if (k === 'escape' || (k === 'enter' && e.target.tagName !== 'TEXTAREA')) e.target.blur()
+    return
+  }
+  if (e.altKey) return
+  const a = cmd
+    ? { z: e.shiftKey ? 'redo' : 'undo', y: 'redo', d: 'copy' }[k]
+    : {
+        ' ': 'play',
+        s: 'split',
+        k: 'key',
+        v: 'compare',
+        g: 'guides',
+        t: 'text',
+        delete: 'delete',
+        backspace: 'delete',
+        escape: 'sceneProps',
+      }[k]
+  if (a) {
+    e.preventDefault()
+    run(a)
+  }
+  if (k === 'arrowleft' || k === 'arrowright') {
+    e.preventDefault()
+    pause()
+    seek(frame + (k === 'arrowright' ? 1 : -1) * (e.shiftKey ? 30 : 1))
+  }
+})
+// Pointer gestures commit a single undo step, regardless of the number of move events.
+function gesture(e, move, end) {
+  const stop = (ev) => {
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', stop)
+    window.removeEventListener('pointercancel', stop)
+    end?.(ev)
+  }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', stop)
+  window.addEventListener('pointercancel', stop)
+  e.preventDefault()
+}
+function rotate(x, y, degrees) {
+  const r = (degrees * Math.PI) / 180
+  return [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)]
+}
+function point(e) {
+  const r = screen.getBoundingClientRect()
+  return [((e.clientX - r.left) * W) / r.width, ((e.clientY - r.top) * H) / r.height]
+}
+function hit(e) {
+  const [x, y] = point(e)
+  return scene.layers.findLast((l) => {
+    if (!active(l, local) || l.locked) return false
+    const p = at(l, local)
+    const [u, v] = rotate(x - p.x - p.w / 2, y - p.y - p.h / 2, -p.angle)
+    return Math.abs(u) <= p.w / 2 && Math.abs(v) <= p.h / 2
+  })
+}
+screen.onpointerdown = (e) => {
+  if (e.button !== 0 || comparing) return
+  pause()
+  const corner = e.target.dataset.corner
+  const l = corner ? layer() : hit(e)
+  if (!l) return select('')
+  if (panel.contains(document.activeElement)) document.activeElement.blur()
+  if (l.id !== selected) select(l.id)
+  const p = at(l, local),
+    [x, y] = point(e)
+  const cx = p.x + p.w / 2,
+    cy = p.y + p.h / 2
+  let moved = false
+  gesture(
+    e,
+    (ev) => {
+      const [nx, ny] = point(ev),
+        dx = nx - x,
+        dy = ny - y
+      if (!moved && Math.hypot(dx, dy) < 3) return
+      if (!moved) {
+        remember()
+        moved = true
+      }
+      let values = {}
+      if (corner === 'rotate') {
+        const delta = Math.atan2(ny - cy, nx - cx) - Math.atan2(y - cy, x - cx)
+        const step = ev.shiftKey ? 15 : 1
+        values.angle = Math.round((p.angle + (delta * 180) / Math.PI) / step) * step
+      } else if (corner) {
+        const [u, v] = rotate(dx, dy, -p.angle),
+          sx = corner.includes('e') ? 1 : -1,
+          sy = corner.includes('s') ? 1 : -1
+        let w = Math.max(3, p.w + u * sx),
+          h = Math.max(3, p.h + v * sy)
+        if (!ev.shiftKey) {
+          const factor = Math.abs(w - p.w) / p.w > Math.abs(h - p.h) / p.h ? w / p.w : h / p.h
+          w = p.w * factor
+          h = p.h * factor
+        }
+        const [ox, oy] = rotate((sx * (w - p.w)) / 2, (sy * (h - p.h)) / 2, p.angle)
+        values = { x: cx + ox - w / 2, y: cy + oy - h / 2, w, h }
+        if (l.type === 'text' && !l.keys?.length) l.size = Math.max(1, Math.round((p.size * h) / p.h))
+      } else {
+        values = { x: Math.round(p.x + dx), y: Math.round(p.y + dy) }
+        if (!ev.altKey) {
+          if (Math.abs(values.x + p.w / 2 - W / 2) < 7) values.x = (W - p.w) / 2
+          if (Math.abs(values.y + p.h / 2 - H / 2) < 7) values.y = (H - p.h) / 2
+        }
+      }
+      change(l, local, values)
+      selection()
+      draw()
+      for (const [k, v] of Object.entries(values)) {
+        const input = $('[data-prop="' + k + '"]')
+        if (input) input.value = Math.round(v * 100) / 100
+      }
+    },
+    () => {
+      if (moved) refresh()
+    },
+  )
+}
+screen.onpointermove = (e) => {
+  if (!e.buttons) screen.style.cursor = !comparing && hit(e) ? 'move' : 'default'
+}
+screen.ondblclick = () => {
+  if (layer()?.type === 'text' && !comparing) {
+    $('textarea').focus()
+    $('textarea').select()
+  }
+}
+$('#zoom').oninput = () => {
+  tl.timeline(index, scene, selected)
+  tl.center(frame)
+}
+function scrub(e) {
+  dragging = true
+  const run = (ev) => seek(tl.frameAt(ev.clientX))
+  run(e)
+  gesture(e, run, () => {
+    dragging = false
+    props()
+    time()
+  })
+}
+$('#head').onpointerdown = (e) => {
+  pause()
+  scrub(e)
+}
+$('#strip').onpointerdown = (e) => {
+  if (e.button !== 0) return
+  pause()
+  const bar = e.target.closest('.block'),
+    f = tl.frameAt(e.clientX)
+  if (!bar) {
+    if (e.target.closest('.clip')) {
+      selected = ''
+      updateList()
+      tl.timeline(index, scene, selected)
+    }
+    return scrub(e)
+  }
+  const obj = index.list.find((o) => o.s.id === bar.dataset.owner)
+  const l = obj.s.layers.find((l) => l.id === bar.dataset.id)
+  const delta = e.target.dataset.trim,
+    k = e.target.dataset.k
+  const target = k != null ? +k : clamp(f - obj.start, l.in, l.out - 1)
+  seek(obj.start + target)
+  select(l.id)
+  if (l.locked || k != null) return
+  const start = l.in,
+    end = l.out,
+    keys = structuredClone(l.keys || []),
+    offset = l.offset
+  let moved = false
+  gesture(
+    e,
+    (ev) => {
+      const diff = Math.round((ev.clientX - e.clientX) / tl.unit)
+      if (!moved && diff === 0) return
+      if (!moved) {
+        remember()
+        moved = true
+      }
+      if (delta === 'in') {
+        l.in = clamp(start + diff, 0, l.out - 1)
+        if (l.type === 'video') l.offset = Math.max(0, offset + (l.in - start) * l.speed)
+        delete l.fadeStart
+      } else if (delta === 'out') {
+        l.out = clamp(end + diff, l.in + 1, scene.n)
+        delete l.fadeEnd
+      } else {
+        const d = clamp(diff, -start, scene.n - end)
+        l.in = start + d
+        l.out = end + d
+        if (keys.length) l.keys = keys.map((key) => ({ ...key, t: key.t + d }))
+        delete l.fadeStart
+        delete l.fadeEnd
+      }
+      frame = obj.start + clamp(target + (delta ? 0 : l.in - start), l.in, l.out - 1)
+      locate()
+      const b = $('.current.block')
+      b.style.left = (obj.start + l.in) * tl.unit + 'px'
+      b.style.width = (l.out - l.in) * tl.unit + 'px'
+      time()
+      draw()
+      selection()
+      props()
+    },
+    () => {
+      if (moved) refresh()
+    },
+  )
+}
+$('#divider').onpointerdown = (e) => {
+  const start = $('#timeline').offsetHeight
+  gesture(e, (ev) =>
+    document.documentElement.style.setProperty(
+      '--timeline',
+      clamp(start + e.clientY - ev.clientY, 150, innerHeight * 0.65) + 'px',
+    ),
+  )
+}
+function fit() {
+  const stage = $('#stage')
+  screen.style.width =
+    Math.max(1, Math.min(stage.clientWidth - 42, ((stage.clientHeight - 38) * W) / H)) + 'px'
+  selection()
+}
+new ResizeObserver(fit).observe($('#stage'))
+new ResizeObserver(() => {
+  tl.timeline(index, scene, selected)
+  tl.cursor(frame)
+}).observe($('#scroll'))
+const first = index.list.find((o) => o.s.id === 'A05') || index.list[0]
+frame = first.start + Math.floor(first.s.n * 0.4)
+const anchor = location.hash.slice(1)
+const linked = index.list.find((o) => o.s.id === anchor)
+if (linked) frame = linked.start + Math.floor(linked.s.n / 2)
+refresh(true)
+fit()
+window.addEventListener('hashchange', () => {
+  const dest = index.list.find((o) => o.s.id === location.hash.slice(1))
+  if (dest) {
+    pause()
+    jumpTo(dest.s, true)
+  }
+})

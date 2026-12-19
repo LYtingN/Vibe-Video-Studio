@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Vibe Video Studio</title>
+    <link rel="icon" href="/src/logo.svg" />
+    <link rel="stylesheet" href="/src/studio.css" />
+  </head>
+  <body>
+    <header>
+      <img class="mark" src="/src/logo.svg" alt="" /><b class="brand">VIBE</b
+      ><span class="edition">STUDIO</span>
+      <i class="divider"></i>
+      <details id="projectMenu">
+        <summary>
+          <i data-i="folder-open"></i><span id="projectTitle">视频工程</span><i data-i="chevron-down"></i>
+        </summary>
+        <div class="menu">
+          <button data-do="rename" data-icon="pencil">重命名工程</button>
+          <button data-do="download" data-icon="download">下载工程 JSON</button>
+          <button data-do="open" data-icon="folder-input">打开工程 JSON</button>
+          <button data-do="help" data-icon="keyboard">操作指南与快捷键</button>
+        </div>
+      </details>
+      <span class="status" id="status"></span>
+      <div class="spacer"></div>
+      <button title="撤销 ⌘Z" data-do="undo" data-icon="undo-2"></button>
+      <button title="重做 ⇧⌘Z" data-do="redo" data-icon="redo-2"></button>
+      <i class="divider"></i>
+      <button class="secondary" data-do="save" data-icon="save" title="保存工程 ⌘S">保存工程</button>
+      <button class="primary" data-do="export" data-icon="upload">导出 MP4</button>
+    </header>
+    <main>
+      <aside id="library">
+        <nav id="tabs">
+          <button data-tab="scenes" class="chosen">片段 <span id="count"></span></button
+          ><button data-tab="layers">图层</button><button data-tab="media">素材</button>
+        </nav>
+        <div id="search">
+          <i data-i="search"></i
+          ><input type="search" id="query" placeholder="搜索片段或编号" autocomplete="off" /><button
+            title="折叠 / 展开章节"
+            data-icon="list-collapse"
+            data-do="fold"
+          ></button>
+        </div>
+        <div id="list"></div>
+      </aside>
+      <section id="monitor">
+        <div class="tools">
+          <button data-do="text" data-icon="type" title="添加文字 T">文字</button>
+          <button data-do="arrow" data-icon="move-up-right" title="添加箭头">箭头</button>
+          <button data-do="rect" data-icon="square" title="添加矩形">矩形</button>
+          <button data-do="ellipse" data-icon="circle" title="添加椭圆">椭圆</button>
+          <button data-do="media" data-icon="image-plus" title="添加图片或视频">素材</button>
+          <div class="spacer"></div>
+          <button data-do="guides" title="构图辅助线 G" data-icon="grid-3x3"></button>
+          <button data-do="compare" title="对照 reference 原片 V" data-icon="columns-2">原片</button>
+        </div>
+        <div id="stage">
+          <div id="screen">
+            <canvas id="canvas" width="1920" height="1080"></canvas>
+            <div id="guides" hidden></div>
+            <div id="box" hidden>
+              <i data-corner="nw"></i><i data-corner="ne"></i><i data-corner="sw"></i><i data-corner="se"></i
+              ><i data-corner="rotate"></i>
+            </div>
+          </div>
+          <span id="comparing" hidden>原片对照 · 按 V 返回</span>
+        </div>
+        <div id="transport">
+          <div class="time">
+            <button title="定位到 分:秒:帧" data-do="jump" id="clock">00:00:00</button>
+            <span id="duration"></span>
+          </div>
+          <div class="controls">
+            <button data-do="prev" data-icon="skip-back" title="上一片段"></button>
+            <button data-do="back" data-icon="step-back" title="上一帧 ←"></button>
+            <button data-do="play" data-icon="play" title="播放 / 暂停 空格"></button>
+            <button data-do="forth" data-icon="step-forward" title="下一帧 →"></button>
+            <button data-do="next" data-icon="skip-forward" title="下一片段"></button>
+          </div>
+          <div class="view">
+            <select id="rate" title="预览速度">
+              <option value=".25">0.25×</option>
+              <option value=".5">0.5×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2.0×</option></select
+            ><button data-do="fullscreen" data-icon="maximize" title="全屏预览"></button>
+          </div>
+        </div>
+      </section>
+      <aside id="inspector"></aside>
+    </main>
+    <section id="timeline">
+      <div id="divider" title="拖动调整时间轴高度"></div>
+      <div class="tltools">
+        <strong><i data-i="panels-top-left"></i>时间轴</strong><span id="sceneTag"></span>
+        <i class="divider"></i>
+        <button data-do="split" data-icon="scissors" title="在当前帧拆分片段 S">拆分</button>
+        <button data-do="copy" data-icon="copy" title="复制选中图层或片段 ⌘D"></button>
+        <button data-do="delete" data-icon="trash-2" title="删除选中图层或片段"></button>
+        <button data-do="key" data-icon="diamond-plus" title="添加或移除变换关键帧 K">关键帧</button>
+        <div class="spacer"></div>
+        <span class="format">1920 × 1080<span>·</span>30 fps</span><i class="divider"></i>
+        <button data-do="out" data-icon="minus" title="缩小时间轴"></button>
+        <input id="zoom" aria-label="时间轴缩放" type="range" min="0" max="100" value="60" />
+        <button data-do="in" data-icon="plus" title="放大时间轴"></button>
+        <button data-do="fit" data-icon="scan" title="全片适配窗口"></button>
+      </div>
+      <div id="tracks">
+        <div id="gutter"></div>
+        <div id="scroll"><div id="strip"></div></div>
+        <div id="head"></div>
+      </div>
+    </section>
+    <div id="toast" role="status"></div>
+    <dialog id="modal"></dialog>
+    <input id="importer" type="file" accept=".png,.webp,.jpg,.jpeg,.mp4,.webm,.mov" multiple hidden />
+    <input id="opener" type="file" accept=".json" hidden />
+    <script type="module" src="/src/app.js"></script>
+  </body>
+</html>
