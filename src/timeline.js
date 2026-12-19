@@ -1,4 +1,5 @@
-import { $, esc, icon, icons, layerToggles } from './ui.js'
+import { $, esc, icon, icons, layerToggles, picked } from './ui.js'
+import { mediaKind } from './render.js'
 import { tc, clamp } from './model.js'
 const strip = $('#strip'),
   scroll = $('#scroll'),
@@ -73,7 +74,7 @@ export function timeline(index, s, selected) {
       blocks +=
         '<div class="block ' +
         l.type +
-        (selected === l.id ? ' current' : '') +
+        (selected === l.id ? ' current' : picked.has(l.id) ? ' picked' : '') +
         (l.hidden ? ' off' : '') +
         (item !== s ? ' dim' : '') +
         '" data-id="' +
@@ -91,8 +92,9 @@ export function timeline(index, s, selected) {
         '<span>' +
         esc(l.name) +
         '</span>' +
+        (mediaKind(l) === 'video' && l.speed !== 1 ? '<em class="speed">' + l.speed + '×</em>' : '') +
         keys +
-        '<i data-trim="out"></i></div>'
+        '<i data-trim="out" title="拖动修剪；按住 ⌥/Alt 拖动改倍速"></i></div>'
     })
   }
   strip.innerHTML =
@@ -108,7 +110,7 @@ export function timeline(index, s, selected) {
     '<div data-layer="' +
     l.id +
     '" class="grow ' +
-    (selected === l.id ? 'selected' : '') +
+    (selected === l.id || picked.has(l.id) ? 'selected' : '') +
     '">' +
     icon(icons[l.type]) +
     '<span>' +

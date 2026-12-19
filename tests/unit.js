@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { validate, cutLayer, at, indexScenes, parseTime, splitLayer } from '../src/model.js'
+import { validate, cutLayer, at, indexScenes, parseTime, splitLayer, setSpeed, stretchLayer } from '../src/model.js'
 import { startServer } from '../server.js'
 
 const example = 'examples/minimal'
@@ -51,6 +51,21 @@ assert.notEqual(second.id, first.id)
 assert.equal(splitLayer(clip, 10), null)
 assert.equal(splitLayer(clip, 70), null)
 console.log('Time parsing and layer split OK')
+
+// Speed in 'range' mode keeps the source frames shown; keyframes stretch with the layer.
+const clip2 = { in: 10, out: 70, speed: 1, offset: 0, keys: [{ t: 10, x: 0 }, { t: 70, x: 1 }, { t: 0, x: 5 }] }
+setSpeed(clip2, 1.5)
+assert.deepEqual([clip2.in, clip2.out, clip2.speed], [10, 50, 1.5])
+assert.deepEqual(clip2.keys.map((k) => k.t), [10, 50, 0])
+setSpeed(clip2, 3, 'length')
+assert.deepEqual([clip2.out, clip2.speed], [50, 3])
+// Dragging the end to 130 frames from a 60-frame, 1x base gives 0.5x.
+const base = { in: 10, out: 70, speed: 1, keys: [{ t: 40 }] }
+const stretched = stretchLayer({ ...base }, base, 130)
+assert.deepEqual([stretched.out, stretched.speed, stretched.keys[0].t], [130, 0.5, 70])
+// The fastest whole-frame length within 16x: 60 source frames in 4 frames is 15x.
+assert.equal(stretchLayer({ ...base }, base, 11).speed, 15)
+console.log('Layer speed and stretch OK')
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vvs-unit-'))
 try {

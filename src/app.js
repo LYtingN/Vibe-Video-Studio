@@ -16,10 +16,12 @@ import {
   parseTime,
   splitLayer,
   diffProjects,
+  setSpeed,
+  stretchLayer,
 } from './model.js'
 import { Preview, mediaURL, mediaKind } from './render.js'
 import { loadComponents, component } from './components.js'
-import { $, btn, icon, icons, names, esc, decorate, library, inspector } from './ui.js'
+import { $, btn, icon, icons, names, esc, decorate, library, inspector, picked, prefs } from './ui.js'
 import * as tl from './timeline.js'
 decorate()
 const modal = $('#modal'),
@@ -221,6 +223,7 @@ function shareContext() {
         : null,
       visibleLayers: scene.layers.filter((o) => active(o, local)).map((o) => ({ id: o.id, name: o.name, type: o.type })),
       marks: marks.map(describeMark),
+      alsoSelected: scene.layers.filter((o) => picked.has(o.id)).map((o) => ({ id: o.id, name: o.name, type: o.type })),
     }
     fetch('/api/context', { method: 'POST', headers: { 'X-Studio': 'vvs' }, body: JSON.stringify(context) }).catch(
       () => {},
@@ -245,6 +248,18 @@ preview.redraw = () => {
 }
 function selection() {
   shareContext()
+  $('#picks').innerHTML = comparing || playing
+    ? ''
+    : scene.layers
+        .filter((o) => picked.has(o.id) && active(o, local))
+        .map((o) => {
+          const p = at(o, local)
+          return (
+            '<div class="pickbox" style="left:' + (p.x / W) * 100 + '%;top:' + (p.y / H) * 100 + '%;width:' +
+            (p.w / W) * 100 + '%;height:' + (p.h / H) * 100 + '%;transform:rotate(' + p.angle + 'deg)"></div>'
+          )
+        })
+        .join('')
   const l = layer()
   box.hidden = !!(!l || !active(l, local) || comparing || playing || l.locked)
   if (box.hidden) return
@@ -267,6 +282,11 @@ function updateList(reveal = false) {
 }
 function props() {
   inspector(scene, layer(), local, project, entry.start, index.list.indexOf(entry), index.list.length)
+  if (picked.size)
+    $('#inspector .inshead').insertAdjacentHTML(
+      'afterend',
+      '<div class="multi">另外选中了 ' + picked.size + ' 个图层：拖动可整体移动，Delete 删除，⌘D 复制。下面显示的是主选图层。</div>',
+    )
   button('key').disabled = !layer() || layer().locked || !active(layer(), local)
   button('split').disabled = local === 0
   button('delete').disabled = !!layer()?.locked
@@ -308,6 +328,7 @@ function seek(f, reveal = false) {
   locate()
   if (prev !== scene) {
     selected = ''
+    picked.clear()
     replacing = false
     folded.delete(scene.chapter)
     $('#inspector').scrollTop = 0
@@ -330,7 +351,28 @@ function jumpTo(s, mid = false) {
   $('#scroll').scrollTop = 0
   refresh(true)
 }
-function select(id, go = false) {
+// Multi-selection: `selected` is the primary layer (inspector, handles); `picked` holds the others.
+const selectedLayers = () => scene.layers.filter((l) => l.id === selected || picked.has(l.id))
+function togglePick(id) {
+  if (id === selected) {
+    selected = [...picked].pop() || ''
+    picked.delete(selected)
+  } else if (picked.has(id)) picked.delete(id)
+  else {
+    if (selected) picked.add(selected)
+    selected = id
+  }
+  select(selected, false, true)
+}
+// Make a member of the group primary without dropping the others.
+function promote(id) {
+  if (id === selected) return
+  picked.delete(id)
+  if (selected) picked.add(selected)
+  select(id, false, true)
+}
+function select(id, go = false, keep = false) {
+  if (!keep) picked.clear()
   compare(false)
   if (id !== selected) {
     $('#inspector').scrollTop = 0
@@ -743,6 +785,7 @@ function changeProp(input) {
     if (k === 'sceneName') scene.name = v
     else if (k === 'duration') resizeScene(v)
   } else if (k === 'opacity') change(l, local, { opacity: v / 100 })
+  else if (k === 'speed') return applySpeed(l, v, false)
   else if (k.startsWith('param:')) {
     const name = k.slice(6),
       type = component(l.src)?.mod?.params?.[name]?.type
@@ -780,6 +823,16 @@ function changeProp(input) {
     l[k] = v
   }
 }
+// Change a video layer's speed with the chosen mode. When the layer grows past its scene, the scene
+// grows with it (layers that ended with the scene follow), so nothing is cut off silently.
+function applySpeed(l, speed, rerender = true) {
+  setSpeed(l, speed, prefs.speedMode)
+  if (l.out > scene.n) {
+    resizeScene(l.out)
+    toast('片段 ' + scene.id + ' 延长到 ' + scene.n + ' 帧以容纳 ' + l.speed + '× 的素材')
+  } else toast('倍速 ' + l.speed + '× · ' + (l.out - l.in) + ' 帧')
+  if (rerender) refresh()
+}
 const panel = $('#inspector')
 panel.addEventListener('focusin', (e) => {
   if (e.target.dataset.prop) {
@@ -789,7 +842,8 @@ panel.addEventListener('focusin', (e) => {
 })
 panel.addEventListener('input', (e) => {
   const el = e.target
-  if (!el.dataset.prop || el.dataset.prop === 'duration') return
+  // Duration and speed apply on commit only: each keystroke would otherwise resize the layer.
+  if (!el.dataset.prop || el.dataset.prop === 'duration' || el.dataset.prop === 'speed') return
   if (!el.dataset.editing) {
     remember()
     el.dataset.editing = 'true'
@@ -800,10 +854,15 @@ panel.addEventListener('input', (e) => {
 })
 panel.addEventListener('change', (e) => {
   const el = e.target
+  if (el.id === 'speedMode') {
+    prefs.speedMode = el.value
+    return store.set('speedMode', el.value)
+  }
   if (!el.dataset.prop) return
   if (!el.dataset.editing) remember()
   changeProp(el)
   delete el.dataset.editing
+  if (el.dataset.prop === 'speed') return refresh()
   // Keep this form mounted so a blur does not swallow the next click or Tab.
   index = indexScenes(project)
   locate()
@@ -1144,7 +1203,7 @@ $('#opener').onchange = async (e) => {
 function help() {
   showDialog(
     '操作指南',
-    '<div class="dlgbody help"><p>点击左边片段定位到中间帧。点击画布选择图层，拖动定位，缩放手柄默认等比，按 Shift 可自由缩放。双击文字修改内容。</p><p>按 K 在当前帧添加变换关键帧，再移到下一帧或指定时间调整位置，自动生成关键帧。拖时间条两端修剪图层。</p><p>时间码按 分 : 秒 : 帧 显示。片段和图层的结束帧不参与显示。影片竖线可拖动定位。</p><p>空格　播放或暂停<br>← / →　逐帧　　Shift + ← / →　逐秒<br>T　文字　　G　辅助线　　V　对照原片<br>⌘S　保存　　⌘Z　撤销　　⇧⌘Z　重做<br>⌘D　复制　　S　按时间码拆分　　K　关键帧<br>⌘ / Ctrl + 滚轮　缩放时间轴</p><p>拆分时可输入 00:10:00、10s、300f 或 +15f。选中图层时只拆该图层，否则拆整个片段。拖动面板边缘可调整宽度，双击还原。agent 修改 project.json 后编辑器会自动刷新。</p></div>',
+    '<div class="dlgbody help"><p>点击左边片段定位到中间帧。点击画布选择图层，拖动定位，缩放手柄默认等比，按 Shift 可自由缩放。双击文字修改内容。</p><p>按 K 在当前帧添加变换关键帧，再移到下一帧或指定时间调整位置，自动生成关键帧。拖时间条两端修剪图层。</p><p>时间码按 分 : 秒 : 帧 显示。片段和图层的结束帧不参与显示。影片竖线可拖动定位。</p><p>空格　播放或暂停<br>← / →　逐帧　　Shift + ← / →　逐秒<br>T　文字　　G　辅助线　　V　对照原片<br>⌘S　保存　　⌘Z　撤销　　⇧⌘Z　重做<br>⌘D　复制　　S　按时间码拆分　　K　关键帧<br>⌘ / Ctrl + 滚轮　缩放时间轴<br>Shift 或 ⌘ 点击　多选图层　　⌘A　选中片段内全部图层</p><p>点击时间轴上的图层条只会选中它，播放头不动。多选后拖动可以整体移动时间或位置。视频图层的倍速可以在属性面板里调，也可以按住 ⌥/Alt 拖动图层条的右端直接拉伸。</p><p>拆分时可输入 00:10:00、10s、300f 或 +15f。选中图层时只拆该图层，否则拆整个片段。拖动面板边缘可调整宽度，双击还原。agent 修改 project.json 后编辑器会自动刷新。</p></div>',
   )
 }
 async function action(a, el) {
@@ -1254,7 +1313,23 @@ async function action(a, el) {
       return setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light')
     case 'copy':
       remember()
-      if (l) {
+      if (l && picked.size) {
+        const dups = selectedLayers().map((o) => {
+          const dup = structuredClone(o)
+          dup.id = uid()
+          dup.locked = false
+          dup.name += ' 副本'
+          for (const p of [dup, ...(dup.keys || [])]) {
+            p.x += 28
+            p.y += 28
+          }
+          scene.layers.splice(scene.layers.indexOf(o) + 1, 0, dup)
+          return dup.id
+        })
+        picked.clear()
+        dups.slice(0, -1).forEach((id) => picked.add(id))
+        select(dups.at(-1), false, true)
+      } else if (l) {
         const dup = structuredClone(l)
         dup.id = uid()
         dup.locked = false
@@ -1290,7 +1365,13 @@ async function action(a, el) {
       return
     }
     case 'delete':
-      if (l) {
+      if (l && picked.size) {
+        const doomed = selectedLayers().filter((o) => !o.locked)
+        if (doomed.length < picked.size + 1) toast('已锁定的图层没有删除')
+        remember()
+        scene.layers = scene.layers.filter((o) => !doomed.includes(o))
+        select('')
+      } else if (l) {
         if (l.locked) return toast('请先解锁图层')
         remember()
         scene.layers.splice(i, 1)
@@ -1332,6 +1413,17 @@ async function action(a, el) {
       )
     case 'sceneProps':
       return select('')
+    case 'selectAll': {
+      const ids = scene.layers.filter((o) => !o.locked).map((o) => o.id)
+      if (!ids.length) return
+      picked.clear()
+      ids.slice(0, -1).forEach((id) => picked.add(id))
+      return select(ids.at(-1), false, true)
+    }
+    case 'setSpeed':
+      if (!l) return
+      remember()
+      return applySpeed(l, +el.dataset.v)
     case 'layers':
     case 'media':
       replacing = false
@@ -1417,7 +1509,11 @@ document.addEventListener('click', (e) => {
       project.scenes.find((s) => s.id === d.scene),
       true,
     )
-  if (d.layer) return select(d.layer, true)
+  if (d.layer) {
+    if (e.shiftKey || e.metaKey || e.ctrlKey) return togglePick(d.layer)
+    // The timeline's own rows never move the playhead; the layer list jumps to an off-screen layer.
+    return select(d.layer, !item.closest('#timeline'))
+  }
   if (d.asset != null) return assetDialog(+d.asset)
 })
 document.addEventListener('keydown', (e) => {
@@ -1436,7 +1532,7 @@ document.addEventListener('keydown', (e) => {
   if (e.altKey) return
   if (k === 'escape' && marking) return setMarking(false)
   const a = cmd
-    ? { z: e.shiftKey ? 'redo' : 'undo', y: 'redo', d: 'copy' }[k]
+    ? { z: e.shiftKey ? 'redo' : 'undo', y: 'redo', d: 'copy', a: 'selectAll' }[k]
     : {
         ' ': 'play',
         s: 'split',
@@ -1472,6 +1568,29 @@ function gesture(e, move, end) {
   window.addEventListener('pointercancel', stop)
   e.preventDefault()
 }
+// Drag several selected layers on the canvas together.
+function moveGroup(e, l) {
+  promote(l.id)
+  const group = selectedLayers().filter((o) => !o.locked && active(o, local))
+  const starts = group.map((o) => ({ o, p: at(o, local) }))
+  const [x, y] = point(e)
+  let moved = false
+  gesture(
+    e,
+    (ev) => {
+      const [nx, ny] = point(ev)
+      if (!moved && Math.hypot(nx - x, ny - y) < 3) return
+      if (!moved) {
+        remember()
+        moved = true
+      }
+      for (const { o, p } of starts) change(o, local, { x: Math.round(p.x + nx - x), y: Math.round(p.y + ny - y) })
+      selection()
+      draw()
+    },
+    () => moved && refresh(),
+  )
+}
 function rotate(x, y, degrees) {
   const r = (degrees * Math.PI) / 180
   return [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)]
@@ -1496,7 +1615,9 @@ screen.onpointerdown = (e) => {
   pause()
   const corner = e.target.dataset.corner
   const l = corner ? layer() : hit(e)
+  if (l && !corner && (e.shiftKey || e.metaKey || e.ctrlKey)) return togglePick(l.id)
   if (!l) return select('')
+  if (!corner && picked.size && (l.id === selected || picked.has(l.id))) return moveGroup(e, l)
   if (panel.contains(document.activeElement)) document.activeElement.blur()
   if (l.id !== selected) select(l.id)
   const p = at(l, local),
@@ -1581,32 +1702,39 @@ $('#head').onpointerdown = (e) => {
   pause()
   scrub(e)
 }
+// Timeline bars. Clicking selects without moving the playhead (it moves only to reach another
+// scene); Shift or ⌘/Ctrl adds to the selection. Dragging the middle moves every selected layer,
+// the ends trim one layer, and ⌥/Alt on the end stretches a video to a new speed.
 $('#strip').onpointerdown = (e) => {
   if (e.button !== 0) return
   pause()
   const bar = e.target.closest('.block'),
     f = tl.frameAt(e.clientX)
   if (!bar) {
-    if (e.target.closest('.clip')) {
-      selected = ''
-      updateList()
-      tl.timeline(index, scene, selected)
-    }
+    if (e.target.closest('.clip')) select('')
     return scrub(e)
   }
   const obj = index.list.find((o) => o.s.id === bar.dataset.owner)
   const l = obj.s.layers.find((l) => l.id === bar.dataset.id)
   const delta = e.target.dataset.trim,
     k = e.target.dataset.k
-  const target = k != null ? +k : clamp(f - obj.start, l.in, l.out - 1)
-  seek(obj.start + target)
-  select(l.id)
-  if (k != null && !l.locked) return dragKey(e, obj, l, +k)
-  if (l.locked || k != null) return
-  const start = l.in,
-    end = l.out,
-    keys = structuredClone(l.keys || []),
-    offset = l.offset
+  if (obj.s !== scene) seek(obj.start + clamp(f - obj.start, l.in, l.out - 1))
+  if (k != null) {
+    seek(obj.start + +k)
+    select(l.id)
+    if (!l.locked) dragKey(e, obj, l, +k)
+    return
+  }
+  if (e.shiftKey || e.metaKey || e.ctrlKey) return togglePick(l.id)
+  const member = l.id === selected || picked.has(l.id)
+  if (!member) select(l.id)
+  else promote(l.id)
+  if (l.locked) return
+  const stretch = delta === 'out' && e.altKey && mediaKind(l) === 'video'
+  const group = delta ? [l] : selectedLayers().filter((x) => !x.locked)
+  const bases = group.map((x) => ({ x, in: x.in, out: x.out, speed: x.speed, keys: structuredClone(x.keys || []), offset: x.offset }))
+  const lo = Math.min(...bases.map((b) => b.in)),
+    hi = Math.max(...bases.map((b) => b.out))
   let moved = false
   gesture(
     e,
@@ -1617,33 +1745,43 @@ $('#strip').onpointerdown = (e) => {
         remember()
         moved = true
       }
-      if (delta === 'in') {
-        l.in = clamp(start + diff, 0, l.out - 1)
-        if (mediaKind(l) === 'video') l.offset = Math.max(0, offset + (l.in - start) * l.speed)
+      const base = bases[0]
+      if (stretch) {
+        stretchLayer(l, base, Math.min(base.out + diff, scene.n))
+        const badge = $('.block[data-id="' + l.id + '"] .speed')
+        if (badge) badge.textContent = l.speed + '×'
+        toast('倍速 ' + l.speed + '× · ' + (l.out - l.in) + ' 帧', 1200)
+      } else if (delta === 'in') {
+        l.in = clamp(base.in + diff, 0, l.out - 1)
+        if (mediaKind(l) === 'video') l.offset = Math.max(0, base.offset + (l.in - base.in) * l.speed)
         delete l.fadeStart
       } else if (delta === 'out') {
-        l.out = clamp(end + diff, l.in + 1, scene.n)
+        l.out = clamp(base.out + diff, l.in + 1, scene.n)
         delete l.fadeEnd
       } else {
-        const d = clamp(diff, -start, scene.n - end)
-        l.in = start + d
-        l.out = end + d
-        if (keys.length) l.keys = keys.map((key) => ({ ...key, t: key.t + d }))
-        delete l.fadeStart
-        delete l.fadeEnd
+        const d = clamp(diff, -lo, scene.n - hi)
+        for (const b of bases) {
+          b.x.in = b.in + d
+          b.x.out = b.out + d
+          if (b.keys.length) b.x.keys = b.keys.map((key) => ({ ...key, t: key.t + d }))
+          delete b.x.fadeStart
+          delete b.x.fadeEnd
+        }
       }
-      frame = obj.start + clamp(target + (delta ? 0 : l.in - start), l.in, l.out - 1)
-      locate()
-      const b = $('.current.block')
-      b.style.left = (obj.start + l.in) * tl.unit + 'px'
-      b.style.width = (l.out - l.in) * tl.unit + 'px'
-      time()
+      for (const { x } of bases) {
+        const b = $('.block[data-id="' + x.id + '"]')
+        if (!b) continue
+        b.style.left = (obj.start + x.in) * tl.unit + 'px'
+        b.style.width = (x.out - x.in) * tl.unit + 'px'
+      }
       draw()
       selection()
       props()
     },
     () => {
       if (moved) refresh()
+      // A plain click on one member of a group narrows the selection to it.
+      else if (member && picked.size) select(l.id)
     },
   )
 }
@@ -1702,6 +1840,7 @@ const store = {
   },
 }
 const sizes = store.get('layout') || {}
+prefs.speedMode = store.get('speedMode') === 'length' ? 'length' : 'range'
 const limits = {
   left: () => [180, Math.min(520, innerWidth * 0.32)],
   right: () => [240, Math.min(620, innerWidth * 0.4)],

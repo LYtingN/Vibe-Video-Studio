@@ -709,9 +709,13 @@ h4 button[data-compact],
   height: 100%;
 }
 #guides,
-#box {
+#box,
+#picks {
   position: absolute;
   pointer-events: none;
+}
+#picks {
+  inset: 0;
 }
 #guides {
   inset: 0;
@@ -1173,6 +1177,36 @@ select {
   color: var(--accent-text);
   font-size: 12px;
 }
+.presets {
+  gap: 4px;
+}
+.presets button {
+  flex: 1 1 0;
+  padding: 0;
+  font: 11px var(--mono);
+}
+.presets button.active {
+  color: var(--accent-fg);
+  background: var(--accent);
+}
+.row .hint {
+  font: 11px var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.multi {
+  margin: 10px 12px 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+}
+.pickbox {
+  position: absolute;
+  pointer-events: none;
+  outline: 1.5px dashed var(--accent);
+}
 .field {
   display: grid;
   gap: 4px;
@@ -1460,6 +1494,22 @@ p.keyhint {
 .block:is(.arrow, .rect, .ellipse) {
   color: var(--shape-fg);
   background: var(--shape-bg);
+}
+.block.picked {
+  border-color: var(--accent);
+  border-style: dashed;
+  z-index: 2;
+}
+.block .speed {
+  margin-left: auto;
+  margin-right: 10px;
+  padding: 0 5px;
+  font: 600 10px/16px var(--mono);
+  font-style: normal;
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-radius: 3px;
+  flex: none;
 }
 .block.dim {
   opacity: 0.6;

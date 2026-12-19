@@ -39,6 +39,40 @@ export function splitLayer(l, t) {
   if (l.offset != null) b.offset = l.offset + (t - l.in) * l.speed
   return [a, b]
 }
+// Speed changes. In 'range' mode a layer keeps the source frames it shows, so its length changes and
+// the keyframes inside it stretch along; in 'length' mode it keeps its length and shows more or less
+// of the source. stretchLayer() sets the length directly (dragging the end) from a saved base state.
+const SPEED = [0.05, 16]
+function scaleKeys(keys, start, from, to) {
+  if (!keys) return keys
+  const seen = new Set()
+  return keys
+    .map((k) => (k.t >= start && k.t <= start + from ? { ...k, t: start + Math.round(((k.t - start) * to) / from) } : k))
+    .filter((k) => !seen.has(k.t) && seen.add(k.t))
+}
+export function setSpeed(l, speed, mode = 'range') {
+  speed = Math.round(clamp(speed, ...SPEED) * 1000) / 1000
+  if (mode === 'range') {
+    const old = l.out - l.in,
+      n = Math.max(1, Math.round((old * l.speed) / speed))
+    l.keys = scaleKeys(l.keys, l.in, old, n)
+    l.out = l.in + n
+    delete l.fadeEnd
+  }
+  l.speed = speed
+  return l
+}
+export function stretchLayer(l, base, out) {
+  const old = base.out - base.in
+  const min = Math.ceil((old * base.speed) / SPEED[1]),
+    max = Math.floor((old * base.speed) / SPEED[0])
+  const n = clamp(out - base.in, Math.max(1, min), max)
+  l.out = base.in + n
+  l.speed = Math.round(((base.speed * old) / n) * 1000) / 1000
+  l.keys = scaleKeys(base.keys, base.in, old, n)
+  delete l.fadeEnd
+  return l
+}
 export const visibleScenes = (scenes) => scenes.filter((s) => !s.hidden)
 export function indexScenes(project) {
   let total = 0

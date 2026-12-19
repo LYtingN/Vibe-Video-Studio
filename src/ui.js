@@ -2,6 +2,10 @@ import { at, tc, clamp, visibleScenes } from './model.js'
 import { mediaURL } from './render.js'
 import { component } from './components.js'
 export const $ = (s) => document.querySelector(s)
+// Layers selected together with the primary selection (Shift or ⌘/Ctrl click), and per-viewer
+// editing preferences. app.js owns the logic; the views here only read them.
+export const picked = new Set()
+export const prefs = { speedMode: 'range' }
 export const esc = (s) =>
   String(s ?? '').replace(
     /[&<>"']/g,
@@ -108,7 +112,7 @@ export function library(project, s, selected, tab, query, folded) {
       if (!includes(l.name + ' ' + (l.text || ''))) continue
       html +=
         '<div class="layeritem ' +
-        (l.id === selected ? 'selected' : '') +
+        (l.id === selected || picked.has(l.id) ? 'selected' : '') +
         ' ' +
         (l.hidden ? 'off' : '') +
         '" data-layer="' +
@@ -196,6 +200,28 @@ const color = (key, label, val) =>
   '">' +
   label +
   '</label>'
+// Speed: a field, presets, and whether a change keeps the source range (length follows) or the length.
+// In the timeline, ⌥/Alt-dragging the clip's end stretches it to a new speed.
+const speedControls = (l) =>
+  row(
+    num('speed', '倍速', l.speed, 0.05, 16, 0.05, '×'),
+    '<span class="hint">' + (l.out - l.in) + ' 帧 · 源 ' + Math.round((l.out - l.in) * l.speed) + ' 帧</span>',
+  ) +
+  '<div class="row presets">' +
+  [0.25, 0.5, 1, 1.5, 2, 4]
+    .map((v) => '<button data-do="setSpeed" data-v="' + v + '"' + (v === l.speed ? ' class="active"' : '') + '>' + v + '×</button>')
+    .join('') +
+  '</div>' +
+  row(
+    '<select id="speedMode" title="改倍速时保持什么不变">' +
+      [
+        ['range', '改倍速时长度跟着变（保持素材范围）'],
+        ['length', '改倍速时长度不变（播放更多或更少素材）'],
+      ]
+        .map(([v, label]) => '<option value="' + v + '"' + (prefs.speedMode === v ? ' selected' : '') + '>' + label + '</option>')
+        .join('') +
+      '</select>',
+  )
 // A code layer's fields come from its module's `params`; values live in layer.props.
 const field = (key, label, control) =>
   '<label class="field"><span>' + esc(label) + '</span>' + control + '</label>'
@@ -230,9 +256,7 @@ function componentGroup(l, project) {
         ? '<div class="source">' +
           esc(l.file) +
           '</div>' +
-          (a.type === 'video'
-            ? row(num('offset', '入点', l.offset, 0, a.frames - 1, 0.1, '帧'), num('speed', '倍速', l.speed, 0.1, 8, 0.1, '×'))
-            : '')
+          (a.type === 'video' ? row(num('offset', '入点', l.offset, 0, a.frames - 1, 0.1, '帧')) + speedControls(l) : '')
         : ''),
     Object.keys(params).length + ' 个参数',
   )
@@ -381,12 +405,7 @@ export function inspector(s, l, t, project, start, index, count) {
         '<div class="source">' +
           esc(l.file.split('/').pop()) +
           '</div>' +
-          (l.type === 'video'
-            ? row(
-                num('offset', '入点', l.offset, 0, a.frames - 1, 0.1, '帧'),
-                num('speed', '倍速', l.speed, 0.1, 8, 0.1, '×'),
-              )
-            : '') +
+          (l.type === 'video' ? row(num('offset', '入点', l.offset, 0, a.frames - 1, 0.1, '帧')) + speedControls(l) : '') +
           row(
             num('blur', '模糊', l.blur || 0, 0, 32, 0.1, 'px'),
             l.type === 'image'

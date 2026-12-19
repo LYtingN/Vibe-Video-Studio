@@ -302,6 +302,61 @@ try {
   await page.waitForSelector('.current.block .diamond[data-k="59"]')
   console.log('Drag a keyframe on the timeline OK')
 
+  // Clicking a timeline bar selects it and leaves the playhead alone; Shift adds to the selection.
+  const barCenter = async (id) => {
+    const r = await loc('.block[data-id="' + id + '"]').boundingBox()
+    return [r.x + r.width / 2, r.y + r.height / 2]
+  }
+  const clockBefore = await read('#clock')
+  await page.mouse.click(...(await barCenter('B02-speed')))
+  assert.equal(await read('#clock'), clockBefore)
+  assert.equal(await loc('[data-prop=name]').inputValue(), '倍速标签')
+  await page.keyboard.down('Shift')
+  await page.mouse.click(...(await barCenter('B02-ring')))
+  await page.keyboard.up('Shift')
+  assert.equal(await read('#clock'), clockBefore)
+  assert.equal(await page.locator('.block.picked').count(), 1)
+  assert(await loc('.multi').isVisible())
+  // Both move together on the canvas.
+  await click('[data-tab=layers]')
+  const view2 = await canvas.boundingBox()
+  const ringX = view2.x + ((1340 + 100) / 1920) * view2.width,
+    ringY = view2.y + ((330 + 100) / 1080) * view2.height
+  await page.mouse.move(ringX, ringY)
+  await page.mouse.down()
+  await page.mouse.move(ringX + 50, ringY, { steps: 5 })
+  await page.mouse.up()
+  await cmd('save')
+  await page.waitForSelector('#status:not(.dirty)')
+  const b02 = JSON.parse(fs.readFileSync(dir + '/project.json')).scenes.find((s) => s.id === 'B02').layers
+  const moved = (id) => b02.find((l) => l.id === id)
+  assert(moved('B02-ring').x > 1340 && moved('B02-speed').x > 1560)
+  // Delete removes the whole group; undo brings it back.
+  await page.keyboard.press('Delete')
+  assert.equal(await page.locator('#list .layeritem').count(), 3)
+  await cmd('undo')
+  assert.equal(await page.locator('#list .layeritem').count(), 5)
+  console.log('Timeline click keeps playhead, multi-select, group move and delete OK')
+
+  // Speed: presets keep the source range (length follows); ⌥-dragging the end stretches the clip.
+  await click('#list [data-layer="B02-video"]')
+  await click('[data-do=setSpeed][data-v="0.5"]')
+  assert.equal(await loc('[data-prop=speed]').inputValue(), '0.5')
+  assert.equal(await loc('[data-prop=out]').inputValue(), '30')
+  assert.equal(await read('.block[data-id="B02-video"] .speed'), '0.5×')
+  await cmd('fit')
+  const handle2 = await loc('.block[data-id="B02-video"] [data-trim=out]').boundingBox()
+  const unit2 = await page.evaluate(async () => (await import('/src/timeline.js')).unit)
+  await page.mouse.move(handle2.x + handle2.width / 2, handle2.y + handle2.height / 2)
+  await page.keyboard.down('Alt')
+  await page.mouse.down()
+  await page.mouse.move(handle2.x + handle2.width / 2 + 10 * unit2, handle2.y + handle2.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  assert.equal(await loc('[data-prop=out]').inputValue(), '40')
+  assert.equal(await read('.block[data-id="B02-video"] .speed'), '0.375×')
+  console.log('Clip speed presets and stretch OK')
+
   await cmd('export')
   await loc('#extent').selectOption('scene')
   await loc('#quality').selectOption('720')

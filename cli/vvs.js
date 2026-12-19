@@ -244,6 +244,8 @@ function brief() {
             (s.text ? '，文字「' + s.text.slice(0, 40) + '」' : '') + (s.file ? '，素材 ' + s.file : '') + '。'
         : '选中图层：无。',
     )
+    if (c.alsoSelected?.length)
+      lines.push('同时选中：' + c.alsoSelected.map((o) => c.scene.id + '/' + o.id + '「' + o.name + '」').join('、') + '。')
   }
   const marks = readMarks()
   if (marks.length)
