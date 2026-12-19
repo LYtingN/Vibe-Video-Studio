@@ -34,6 +34,26 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
   const root = fs.realpathSync(path.resolve(dir))
   const file = (...p) => path.join(root, ...p)
   if (!fs.existsSync(file('project.json'))) throw Error('找不到 ' + file('project.json'))
+  // Editors subscribe to /api/events. Any write to project.json, by the editor or an agent,
+  // is announced with its revision so a stale editor can reload or ask what to keep.
+  const clients = new Set()
+  let announced = hash(fs.readFileSync(file('project.json'))),
+    pending
+  const announce = () => {
+    clearTimeout(pending)
+    pending = setTimeout(() => {
+      let revision
+      try {
+        revision = hash(fs.readFileSync(file('project.json')))
+      } catch {
+        return
+      }
+      if (revision === announced) return
+      announced = revision
+      for (const res of clients) res.write('event: project\ndata: ' + JSON.stringify({ revision }) + '\n\n')
+    }, 120)
+  }
+  const watcher = fs.watch(root, (_, name) => name === 'project.json' && announce())
   const server = http.createServer(async (req, res) => {
     const json = (obj, status = 200) => {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -79,6 +99,21 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
           }
           return json({ revision: hash(data) })
         }
+        // What the person is looking at, so an agent can resolve "this layer" or "here".
+        if (url === '/api/context') {
+          let size = 0
+          const parts = []
+          for await (const part of req) {
+            if ((size += part.length) > 262144) fail(413, '上下文超出限制')
+            parts.push(part)
+          }
+          const context = JSON.parse(Buffer.concat(parts))
+          fs.mkdirSync(file('.studio'), { recursive: true })
+          const tmp = file('.studio', 'context.' + randomUUID() + '.tmp')
+          fs.writeFileSync(tmp, JSON.stringify(context, null, 2) + '\n')
+          fs.renameSync(tmp, file('.studio', 'context.json'))
+          return json({ ok: true })
+        }
         if (url === '/api/export' || url === '/api/import') {
           const out = url === '/api/export'
           const folder = out ? 'exports' : 'media/imports'
@@ -104,6 +139,13 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
         fail(404, '未知操作')
       }
       if (!['GET', 'HEAD'].includes(req.method)) fail(405, '不支持的操作')
+      if (url === '/api/events') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' })
+        res.write('retry: 1000\n\n')
+        clients.add(res)
+        req.on('close', () => clients.delete(res))
+        return
+      }
       if (url === '/api/project') {
         const data = fs.readFileSync(file('project.json'))
         return json({ revision: hash(data), project: JSON.parse(data), folder: path.basename(root) })
@@ -143,6 +185,18 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
       else res.destroy()
     }
   })
+  server.on('close', () => {
+    watcher.close()
+    clearTimeout(pending)
+  })
+  // Open event streams would otherwise keep close() waiting forever.
+  const close = server.close.bind(server)
+  server.close = (cb) => {
+    for (const res of clients) res.end()
+    clients.clear()
+    server.closeAllConnections()
+    return close(cb)
+  }
   return new Promise((resolve, reject) => {
     server.once('error', (e) => reject(e.code === 'EADDRINUSE' ? Error('本机端口 ' + port + ' 正在使用') : e))
     server.listen(port, '127.0.0.1', () => {

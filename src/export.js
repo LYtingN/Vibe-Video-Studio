@@ -8,17 +8,23 @@ import {
   Mp4OutputFormat,
   CanvasSource,
 } from '/codec.js'
-import { active, FPS, W, H, visibleScenes } from './model.js'
+import { active, FPS, W, H, visibleScenes, tc } from './model.js'
 import { compose, sourceKey, sampleTime, getImage, mediaURL } from './render.js'
+
+// The bundled face must be ready before drawing; headless pages do not load studio.css.
+async function ensureFonts(scenes) {
+  if (!scenes.some((s) => s.layers.some((l) => !l.hidden && l.font === 'Source Sans 3'))) return
+  if (![...document.fonts].some((f) => f.family.replace(/"/g, '') === 'Source Sans 3'))
+    document.fonts.add(new FontFace('Source Sans 3', 'url(/src/source-sans-3.woff2)', { weight: '200 900' }))
+  const fonts = await document.fonts.load('600 60px "Source Sans 3"')
+  if (!fonts.length) throw Error('未加载 Source Sans 3 字体，请刷新编辑器后重试')
+}
 
 // Decode each distinct source timeline once, including grids cut from a single MP4.
 export async function encode(project, selection, height, progress, signal) {
   const scenes = visibleScenes(selection)
   if (!scenes.length) throw Error('没有可导出的片段')
-  if (scenes.some((s) => s.layers.some((l) => !l.hidden && l.font === 'Source Sans 3'))) {
-    const fonts = await document.fonts.load('600 60px "Source Sans 3"')
-    if (!fonts.length) throw Error('未加载封面字体，请刷新编辑器后重试')
-  }
+  await ensureFonts(scenes)
   if (!window.VideoEncoder || !window.VideoDecoder) throw Error('请用 Chrome 在本地地址打开，以启用视频编码')
   const canvas = document.createElement('canvas')
   canvas.width = (height * W) / H
@@ -96,4 +102,77 @@ export async function encode(project, selection, height, progress, signal) {
     if (output.state === 'started') await output.cancel()
     for (const o of inputs.values()) o.input.dispose()
   }
+}
+
+// Draw chosen frames of one scene exactly as the export would and lay them out as a labelled
+// contact sheet (a single frame is returned unlabelled). Used by `vvs render` so agents can see.
+export async function renderSheet(project, sceneId, frames, height, global) {
+  const scene = project.scenes.find((s) => s.id === sceneId)
+  if (!scene) throw Error('找不到片段 ' + sceneId)
+  await ensureFonts([scene])
+  const assets = new Map(project.library.map((a) => [a.file, a]))
+  const sinks = new Map(),
+    images = new Map()
+  const tiles = []
+  try {
+    for (const l of scene.layers)
+      if (l.type === 'image' && !l.hidden && !images.has(l.file)) {
+        const img = getImage(l.file)
+        await img.decode()
+        images.set(l.file, img)
+      }
+    for (const t of frames) {
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round((height * W) / H)
+      canvas.height = height
+      const ctx = canvas.getContext('2d', { alpha: false })
+      ctx.scale(height / H, height / H)
+      const samples = new Map()
+      try {
+        for (const l of scene.layers) {
+          if (l.type !== 'video' || !active(l, t) || samples.has(sourceKey(l))) continue
+          if (!sinks.has(l.file)) {
+            const input = new Input({ source: new UrlSource(mediaURL(l.file)), formats: ALL_FORMATS })
+            sinks.set(l.file, { input, sink: new VideoSampleSink(await input.getPrimaryVideoTrack()) })
+          }
+          const sample = await sinks.get(l.file).sink.getSample(sampleTime(l, t, assets.get(l.file)))
+          if (!sample) throw Error('解码失败，片段 ' + scene.id + ' 第 ' + t + ' 帧，素材 ' + l.file)
+          samples.set(sourceKey(l), sample)
+        }
+        compose(ctx, scene.layers, t, (l) => (l.type === 'video' ? samples.get(sourceKey(l)) : images.get(l.file)))
+      } finally {
+        for (const sample of samples.values()) sample.close()
+      }
+      tiles.push(canvas)
+    }
+  } finally {
+    for (const o of sinks.values()) o.input.dispose()
+  }
+  if (tiles.length === 1) return tiles[0].toDataURL('image/png')
+  const cols = Math.min(tiles.length, tiles.length <= 4 ? 2 : 3),
+    rows = Math.ceil(tiles.length / cols)
+  const tw = tiles[0].width,
+    th = tiles[0].height,
+    gap = 8,
+    label = 26
+  const sheet = document.createElement('canvas')
+  sheet.width = cols * tw + (cols + 1) * gap
+  sheet.height = rows * (th + label) + (rows + 1) * gap
+  const ctx = sheet.getContext('2d')
+  ctx.fillStyle = '#1f1f1f'
+  ctx.fillRect(0, 0, sheet.width, sheet.height)
+  ctx.font = '600 14px ui-monospace, Menlo, monospace'
+  ctx.textBaseline = 'middle'
+  tiles.forEach((tile, i) => {
+    const x = gap + (i % cols) * (tw + gap),
+      y = gap + Math.floor(i / cols) * (th + label + gap)
+    ctx.fillStyle = '#cccccc'
+    ctx.fillText(
+      scene.id + '  第 ' + frames[i] + ' 帧' + (global == null ? '' : '  ' + tc(global + frames[i])),
+      x + 2,
+      y + label / 2,
+    )
+    ctx.drawImage(tile, x, y + label)
+  })
+  return sheet.toDataURL('image/png')
 }

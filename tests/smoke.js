@@ -123,6 +123,56 @@ try {
   assert.equal(await loc('textarea').inputValue(), 'Same policy, QA')
   console.log('Drag, undo/redo, keyframe interpolation, save + reload OK')
 
+  // The editor shares what is selected; an agent reads it from .studio/context.json.
+  const contextFile = dir + '/.studio/context.json'
+  const readContext = () => (fs.existsSync(contextFile) ? JSON.parse(fs.readFileSync(contextFile)) : {})
+  for (let i = 0; readContext().selection?.text !== 'Same policy, QA'; i++) {
+    assert(i < 40, 'context.json was not written')
+    await page.waitForTimeout(100)
+  }
+  assert.equal(readContext().scene.id, 'B01')
+  assert.equal(readContext().selection.id, 'B01-heading')
+  console.log('Shared context OK')
+
+  // An agent edits project.json: a clean editor reloads, and the edit can be undone.
+  const agentWrite = (name) => {
+    const data = JSON.parse(fs.readFileSync(dir + '/project.json'))
+    data.scenes[1].layers.find((l) => l.id === 'B01-heading').name = name
+    fs.writeFileSync(dir + '/project.json', JSON.stringify(data, null, 2))
+  }
+  const layerName = () => read('#list [data-layer="B01-heading"]')
+  agentWrite('Agent heading')
+  await page.waitForFunction(() => document.querySelector('#list [data-layer="B01-heading"]')?.textContent.includes('Agent heading'))
+  await cmd('undo')
+  assert.match(await layerName(), /标题/)
+  // With unsaved edits the editor asks which version to keep.
+  agentWrite('Agent heading 2')
+  await page.waitForSelector('#modal [data-do=syncLoad]')
+  await cmd('syncLoad')
+  assert.match(await layerName(), /Agent heading 2/)
+  await page.waitForSelector('#status:not(.dirty)')
+  console.log('Live sync from external edits OK')
+
+  // ⌘/Ctrl + wheel zooms the timeline, sashes resize panels, the theme toggles.
+  const zoomBefore = +(await page.inputValue('#zoom'))
+  const area = await loc('#scroll').boundingBox()
+  await page.mouse.move(area.x + area.width / 2, area.y + 40)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -300)
+  await page.keyboard.up('Control')
+  assert(+(await page.inputValue('#zoom')) > zoomBefore)
+  const width = (await loc('#inspector').boundingBox()).width
+  const sash = await loc('[data-sash=right]').boundingBox()
+  await page.mouse.move(sash.x + 3, sash.y + 200)
+  await page.mouse.down()
+  await page.mouse.move(sash.x - 77, sash.y + 200, { steps: 5 })
+  await page.mouse.up()
+  assert(Math.abs((await loc('#inspector').boundingBox()).width - width - 80) < 3)
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme)
+  await cmd('theme')
+  assert.notEqual(await page.evaluate(() => document.documentElement.dataset.theme), theme)
+  console.log('Wheel zoom, panel resize and theme toggle OK')
+
   await cmd('rect')
   await cmd('copy')
   await cmd('delete')
@@ -132,6 +182,8 @@ try {
   await page.keyboard.type('TEST')
   await page.keyboard.press('Escape')
   await cmd('split')
+  await click('[name=splitTarget][value=scene]')
+  await cmd('doSplit')
   assert.equal(await read('#count'), '4')
   await cmd('undo')
   assert.equal(await read('#count'), '3')
@@ -160,6 +212,18 @@ try {
   await page.waitForSelector('.assets .asset:nth-child(4)')
   console.log('Playback, hidden reference button, replace and import OK')
 
+  // Split the selected video layer at a typed time: 00:07:10 is frame 10 of B02.
+  await click('[data-tab=layers]')
+  await click('#list [data-layer="B02-video"]')
+  await page.keyboard.press('s')
+  await loc('#splitAt').fill('00:07:10')
+  assert.match(await read('#splitHint'), /B02 第 10 帧/)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelectorAll('#list .layeritem').length === 5)
+  assert.equal(await read('#clock'), '00:07:10')
+  assert.equal(await loc('[data-prop=in]').inputValue(), '10')
+  console.log('Split a layer at a typed timecode OK')
+
   await cmd('export')
   await loc('#extent').selectOption('scene')
   await loc('#quality').selectOption('720')
@@ -171,6 +235,16 @@ try {
   assert.equal(+meta.nb_frames, p.scenes.find((s) => s.id === 'B02').n)
   console.log('Scene MP4 export', meta.width, meta.height, meta.nb_frames, 'frames OK')
   assert.deepEqual(errors, [])
+
+  // vvs render draws frames as the export does, so an agent can look at the result.
+  const rendered = JSON.parse(
+    execFileSync(process.execPath, ['cli/vvs.js', 'render', dir, '--scene', 'B02', '--count', '4'], { encoding: 'utf8' }),
+  )
+  const png = fs.readFileSync(rendered.file)
+  assert.equal(png.toString('ascii', 1, 4), 'PNG')
+  assert.equal(png.readUInt32BE(16), 2 * 640 + 3 * 8)
+  assert.deepEqual(rendered.frames.map((f) => f.local), [0, 20, 39, 59])
+  console.log('vvs render contact sheet OK')
 } catch (e) {
   if (page) {
     await page.screenshot({ path: path.join(os.tmpdir(), 'vvs-smoke-error.png') })

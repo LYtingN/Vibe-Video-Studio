@@ -13,10 +13,6 @@
   <path d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1" />
   <path d="m7 16 3-3-3-3" />
 </symbol>
-<symbol id="history" viewBox="0 0 24 24">  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-  <path d="M3 3v5h5" />
-  <path d="M12 7v5l4 2" />
-</symbol>
 <symbol id="keyboard" viewBox="0 0 24 24">  <path d="M10 8h.01" />
   <path d="M12 12h.01" />
   <path d="M14 8h.01" />
@@ -143,6 +139,10 @@
 <symbol id="redo" viewBox="0 0 24 24">  <path d="M21 7v6h-6" />
   <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7" />
 </symbol>
+<symbol id="text" viewBox="0 0 24 24">  <path d="M21 5H3" />
+  <path d="M15 12H3" />
+  <path d="M17 19H3" />
+</symbol>
 <symbol id="key" viewBox="0 0 24 24">  <path d="m2 21 9.6-9.6" />
   <path d="m7.5 15.5 2.3 2.3a1 1 0 0 1 0 1.4l-2.1 2.1a1 1 0 0 1-1.4 0L4 19" />
   <circle cx="15.5" cy="7.5" r="5.5" />
@@ -158,10 +158,6 @@
 </symbol>
 <symbol id="pause" viewBox="0 0 24 24">  <rect x="14" y="3" width="5" height="18" rx="1" />
   <rect x="5" y="3" width="5" height="18" rx="1" />
-</symbol>
-<symbol id="text" viewBox="0 0 24 24">  <path d="M21 5H3" />
-  <path d="M15 12H3" />
-  <path d="M17 19H3" />
 </symbol>
 <symbol id="opacity" viewBox="0 0 24 24">  <path d="M12 3h.01" />
   <path d="M12 9h.01" />
@@ -179,6 +175,11 @@
 </symbol>
 <symbol id="weight" viewBox="0 0 24 24">  <circle cx="12" cy="5" r="3" />
   <path d="M6.5 8a2 2 0 0 0-1.905 1.46L2.1 18.5A2 2 0 0 0 4 21h16a2 2 0 0 0 1.925-2.54L19.4 9.5A2 2 0 0 0 17.48 8Z" />
+</symbol>
+<symbol id="radius" viewBox="0 0 24 24">  <path d="M20.34 17.52a10 10 0 1 0-2.82 2.82" />
+  <circle cx="19" cy="19" r="2" />
+  <path d="m13.41 13.41 4.18 4.18" />
+  <circle cx="12" cy="12" r="2" />
 </symbol>
 <symbol id="replace" viewBox="0 0 24 24">  <path d="M14 4a1 1 0 0 1 1-1" />
   <path d="M15 10a1 1 0 0 1-1-1" />
@@ -221,6 +222,31 @@
   <path d="m5 9-3 3 3 3" />
   <path d="m9 5 3-3 3 3" />
 </symbol>
+<symbol id="layout" viewBox="0 0 24 24">  <rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M3 9h18" />
+  <path d="M9 21V9" />
+</symbol>
+<symbol id="timeline" viewBox="0 0 24 24">  <path d="M4 12h.01" />
+  <path d="M4 16h.01" />
+  <path d="M4 20h.01" />
+  <path d="M4 4h.01" />
+  <path d="M4 8h.01" />
+  <path d="M9.414 13.414a2 2 0 0 0 1.414.586H19a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-8.172a2 2 0 0 0-1.414.586L8 12z" />
+  <path d="M9.414 21.414a2 2 0 0 0 1.414.586H19a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-8.172a2 2 0 0 0-1.414.586L8 20z" />
+  <path d="M9.414 5.414A2 2 0 0 0 10.828 6H19a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1h-8.172a2 2 0 0 0-1.414.586L8 4z" />
+</symbol>
+<symbol id="moon" viewBox="0 0 24 24">  <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
+</symbol>
+<symbol id="sun" viewBox="0 0 24 24">  <circle cx="12" cy="12" r="4" />
+  <path d="M12 2v2" />
+  <path d="M12 20v2" />
+  <path d="m4.93 4.93 1.41 1.41" />
+  <path d="m17.66 17.66 1.41 1.41" />
+  <path d="M2 12h2" />
+  <path d="M20 12h2" />
+  <path d="m6.34 17.66-1.41 1.41" />
+  <path d="m19.07 4.93-1.41 1.41" />
+</symbol>
 <symbol id="film" viewBox="0 0 24 24">  <rect width="18" height="18" x="3" y="3" rx="2" />
   <path d="M7 3v18" />
   <path d="M3 7.5h4" />
@@ -232,6 +258,11 @@
 </symbol>
 <symbol id="chevron-right" viewBox="0 0 24 24">  <path d="m9 18 6-6-6-6" />
 </symbol>
+<symbol id="eye-off" viewBox="0 0 24 24">  <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49" />
+  <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+  <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+  <path d="m2 2 20 20" />
+</symbol>
 <symbol id="lock-keyhole" viewBox="0 0 24 24">  <circle cx="12" cy="16" r="1" />
   <rect x="3" y="10" width="18" height="12" rx="2" />
   <path d="M7 10V7a5 5 0 0 1 10 0v3" />
@@ -239,11 +270,6 @@
 <symbol id="lock-keyhole-open" viewBox="0 0 24 24">  <circle cx="12" cy="16" r="1" />
   <rect width="18" height="12" x="3" y="10" rx="2" />
   <path d="M7 10V7a5 5 0 0 1 9.33-2.5" />
-</symbol>
-<symbol id="eye-off" viewBox="0 0 24 24">  <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49" />
-  <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
-  <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
-  <path d="m2 2 20 20" />
 </symbol>
 <symbol id="sliders-horizontal" viewBox="0 0 24 24">  <path d="M10 5H3" />
   <path d="M12 19H3" />
@@ -269,11 +295,6 @@
 </symbol>
 <symbol id="blend" viewBox="0 0 24 24">  <circle cx="15" cy="9" r="7" />
   <circle cx="9" cy="15" r="7" />
-</symbol>
-<symbol id="radius" viewBox="0 0 24 24">  <path d="M20.34 17.52a10 10 0 1 0-2.82 2.82" />
-  <circle cx="19" cy="19" r="2" />
-  <path d="m13.41 13.41 4.18 4.18" />
-  <circle cx="12" cy="12" r="2" />
 </symbol>
 <symbol id="chevron-left" viewBox="0 0 24 24">  <path d="m15 18-6-6 6-6" />
 </symbol>

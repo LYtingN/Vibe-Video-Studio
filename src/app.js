@@ -13,6 +13,8 @@ import {
   cutLayer,
   indexScenes,
   validate,
+  parseTime,
+  splitLayer,
 } from './model.js'
 import { Preview, mediaURL } from './render.js'
 import { $, btn, icon, icons, names, esc, decorate, library, inspector } from './ui.js'
@@ -120,7 +122,81 @@ async function save() {
   } finally {
     saving = false
     status()
+    if (disk !== revision) syncFromDisk()
   }
+}
+// Live sync: the server announces every change to project.json. When an agent edits the file,
+// a clean editor reloads in place; one with unsaved edits asks which version to keep.
+let disk = revision,
+  incoming = null
+async function syncFromDisk() {
+  if (saving || disk === revision) return
+  let data
+  try {
+    data = await request('/api/project')
+    validate(data.project)
+  } catch (e) {
+    // An agent may be halfway through writing; the next announcement will retry.
+    return toast('磁盘上的工程暂时无法载入：' + e.message, 6000)
+  }
+  if (data.revision === revision) return
+  if (!dirty) return applyDisk(data)
+  incoming = data
+  showDialog(
+    '工程在编辑器外被修改',
+    '<div class="dlgbody"><p>project.json 已被其他程序（例如 agent）修改，而这里还有未保存的修改。</p>' +
+      '<button class="primary wide" data-do="syncLoad">载入磁盘版本，放弃这里未保存的修改</button>' +
+      '<button class="secondary wide" data-do="syncKeep">保留这里的修改，下次保存时覆盖磁盘版本</button>' +
+      '<p class="hint">覆盖前的磁盘版本会自动存入 backups/。</p></div>',
+  )
+}
+function applyDisk(data) {
+  // Keep the pre-sync state on the undo stack so an agent's edit can be undone like any other.
+  undo.push(snapshot())
+  redo.length = 0
+  project = data.project
+  revision = data.revision
+  dirty = false
+  refresh()
+  toast('已载入外部修改，⌘Z 可撤销')
+}
+new EventSource('/api/events').addEventListener('project', (e) => {
+  disk = JSON.parse(e.data).revision
+  syncFromDisk()
+})
+// Share what the person is looking at with agents through .studio/context.json.
+let contextTimer
+function shareContext() {
+  if (playing || contextTimer) return
+  contextTimer = setTimeout(() => {
+    contextTimer = null
+    const l = layer()
+    const p = l && at(l, local)
+    const context = {
+      updatedAt: new Date().toISOString(),
+      project: project.name,
+      dirty,
+      scene: { id: scene.id, name: scene.name, chapter: scene.chapter, frames: scene.n },
+      frame: { local, global: frame, timecode: tc(frame) },
+      selection: l
+        ? {
+            id: l.id,
+            name: l.name,
+            type: l.type,
+            in: l.in,
+            out: l.out,
+            ...Object.fromEntries(transformKeys.map((k) => [k, Math.round(p[k] * 100) / 100])),
+            keyframes: l.keys?.length || 0,
+            ...(l.file && { file: l.file }),
+            ...(l.type === 'text' && { text: l.text.slice(0, 300) }),
+          }
+        : null,
+      visibleLayers: scene.layers.filter((o) => active(o, local)).map((o) => ({ id: o.id, name: o.name, type: o.type })),
+    }
+    fetch('/api/context', { method: 'POST', headers: { 'X-Studio': 'vvs' }, body: JSON.stringify(context) }).catch(
+      () => {},
+    )
+  }, 250)
 }
 window.onbeforeunload = (e) => {
   if (dirty || saving || exportJob) {
@@ -139,6 +215,7 @@ preview.redraw = () => {
   if (!playing) draw()
 }
 function selection() {
+  shareContext()
   const l = layer()
   box.hidden = !!(!l || !active(l, local) || comparing || playing || l.locked)
   if (box.hidden) return
@@ -168,6 +245,7 @@ function time() {
   $('#clock').textContent = tc(frame)
   $('#duration').textContent = '/ ' + tc(index.total)
   tl.cursor(frame, !dragging)
+  shareContext()
 }
 function locate() {
   frame = clamp(Math.round(frame), 0, index.total - 1)
@@ -266,6 +344,7 @@ function pause() {
   draw()
   selection()
   props()
+  shareContext()
 }
 function tick(now) {
   if (!playing) return
@@ -365,6 +444,71 @@ function copyScene() {
   s.name += ' 副本'
   s.layers.forEach((l) => (l.id = uid()))
   return s
+}
+// Split at a typed time. The target is the selected layer when there is one, otherwise the scene.
+function splitDialog() {
+  pause()
+  const l = layer()
+  const canLayer = l && !l.locked
+  showDialog(
+    '拆分',
+    '<div class="dlgbody"><p>拆分位置</p><input id="splitAt" autocomplete="off" spellcheck="false" value="' +
+      tc(frame) +
+      '" /><p class="hint" id="splitHint"></p><p>拆分对象</p><div class="choice">' +
+      '<label><input type="radio" name="splitTarget" value="layer"' +
+      (canLayer ? ' checked' : ' disabled') +
+      ' />选中图层' +
+      (canLayer ? ' · ' + esc(l.name) : '（未选中）') +
+      '</label><label><input type="radio" name="splitTarget" value="scene"' +
+      (canLayer ? '' : ' checked') +
+      ' />整个片段</label></div><button class="primary wide" data-do="doSplit">拆分</button></div>',
+  )
+  const input = $('#splitAt')
+  const update = () => {
+    const plan = splitPlan()
+    $('#splitHint').textContent = plan.error || plan.label
+    $('#splitHint').classList.toggle('error', !!plan.error)
+    $('[data-do=doSplit]').disabled = !!plan.error
+  }
+  input.oninput = update
+  for (const r of modal.querySelectorAll('[name=splitTarget]')) r.onchange = update
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      run('doSplit')
+    }
+  }
+  update()
+  input.focus()
+  input.select()
+}
+function splitPlan() {
+  const f = parseTime($('#splitAt').value, frame)
+  if (!isFinite(f) || f < 0 || f >= index.total) return { error: '无法识别的时间，示例：00:10:00、10s、300f、+15f' }
+  const target = modal.querySelector('[name=splitTarget]:checked').value
+  const o = loc(f),
+    t = f - o.start
+  const where = tc(f) + ' → 片段 ' + o.s.id + ' 第 ' + t + ' 帧'
+  if (target === 'scene')
+    return t === 0 ? { error: where + '，正好是片段开头，无需拆分' } : { f, target, label: where }
+  const l = layer()
+  if (o.s !== scene) return { error: where + '，不在选中图层所在的片段 ' + scene.id + ' 内' }
+  if (!(t > l.in && t < l.out)) return { error: where + '，不在图层的 ' + l.in + '–' + l.out + ' 帧之间' }
+  return { f, target, label: where + '，图层分为 ' + (t - l.in) + ' 帧 + ' + (l.out - t) + ' 帧' }
+}
+function doSplit() {
+  const plan = splitPlan()
+  if (plan.error) return toast(plan.error)
+  modal.close()
+  seek(plan.f)
+  if (plan.target === 'scene') return split()
+  const l = layer()
+  const [a, b] = splitLayer(l, local)
+  remember()
+  scene.layers.splice(scene.layers.indexOf(l), 1, a, b)
+  selected = b.id
+  refresh()
+  toast('已在 ' + tc(frame) + ' 拆分图层')
 }
 function split() {
   if (!local) return
@@ -720,7 +864,7 @@ $('#opener').onchange = async (e) => {
 function help() {
   showDialog(
     '操作指南',
-    '<div class="dlgbody help"><p>点击左边片段定位到中间帧。点击画布选择图层，拖动定位，缩放手柄默认等比，按 Shift 可自由缩放。双击文字修改内容。</p><p>按 K 在当前帧添加变换关键帧，再移到下一帧或指定时间调整位置，自动生成关键帧。拖时间条两端修剪图层。</p><p>时间码按 分 : 秒 : 帧 显示。片段和图层的结束帧不参与显示。影片竖线可拖动定位。</p><p>空格　播放或暂停<br>← / →　逐帧　　Shift + ← / →　逐秒<br>T　文字　　G　辅助线　　V　对照原片<br>⌘S　保存　　⌘Z　撤销　　⇧⌘Z　重做<br>⌘D　复制　　S　拆分片段　　K　关键帧</p></div>',
+    '<div class="dlgbody help"><p>点击左边片段定位到中间帧。点击画布选择图层，拖动定位，缩放手柄默认等比，按 Shift 可自由缩放。双击文字修改内容。</p><p>按 K 在当前帧添加变换关键帧，再移到下一帧或指定时间调整位置，自动生成关键帧。拖时间条两端修剪图层。</p><p>时间码按 分 : 秒 : 帧 显示。片段和图层的结束帧不参与显示。影片竖线可拖动定位。</p><p>空格　播放或暂停<br>← / →　逐帧　　Shift + ← / →　逐秒<br>T　文字　　G　辅助线　　V　对照原片<br>⌘S　保存　　⌘Z　撤销　　⇧⌘Z　重做<br>⌘D　复制　　S　按时间码拆分　　K　关键帧<br>⌘ / Ctrl + 滚轮　缩放时间轴</p><p>拆分时可输入 00:10:00、10s、300f 或 +15f。选中图层时只拆该图层，否则拆整个片段。拖动面板边缘可调整宽度，双击还原。agent 修改 project.json 后编辑器会自动刷新。</p></div>',
   )
 }
 async function action(a, el) {
@@ -766,10 +910,9 @@ async function action(a, el) {
     case 'forth':
       return seek(frame + 1)
     case 'jump': {
-      const raw = prompt('输入 分:秒:帧，或输入秒数', tc(frame))
+      const raw = prompt('输入 分:秒:帧（00:10:00）、秒数（10）或 10s、300f、+15f', tc(frame))
       if (!raw) return
-      const parts = raw.split(/[:：]/).map(Number)
-      const dest = parts.length === 1 ? parts[0] * 30 : parts[0] * 1800 + parts[1] * 30 + (parts[2] || 0)
+      const dest = parseTime(raw, frame)
       if (!isFinite(dest)) return toast('时间码无效')
       return seek(dest, true)
     }
@@ -796,7 +939,20 @@ async function action(a, el) {
       return
     }
     case 'split':
-      return split()
+      return splitDialog()
+    case 'doSplit':
+      return doSplit()
+    case 'syncLoad':
+      modal.close()
+      if (incoming) applyDisk(incoming)
+      return
+    case 'syncKeep':
+      modal.close()
+      if (incoming) revision = incoming.revision
+      toast('已保留这里的修改，保存后覆盖磁盘版本')
+      return
+    case 'theme':
+      return setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light')
     case 'copy':
       remember()
       if (l) {
@@ -1187,15 +1343,84 @@ $('#strip').onpointerdown = (e) => {
     },
   )
 }
-$('#divider').onpointerdown = (e) => {
-  const start = $('#timeline').offsetHeight
-  gesture(e, (ev) =>
-    document.documentElement.style.setProperty(
-      '--timeline',
-      clamp(start + e.clientY - ev.clientY, 150, innerHeight * 0.65) + 'px',
-    ),
-  )
+// Panel sizes and theme are per-viewer conveniences kept in localStorage, which may be unavailable.
+const store = {
+  get(k) {
+    try {
+      return JSON.parse(localStorage.getItem('vvs.' + k))
+    } catch {
+      return null
+    }
+  },
+  set(k, v) {
+    try {
+      localStorage.setItem('vvs.' + k, JSON.stringify(v))
+    } catch {}
+  },
 }
+const sizes = store.get('layout') || {}
+const limits = {
+  left: () => [180, Math.min(520, innerWidth * 0.32)],
+  right: () => [240, Math.min(620, innerWidth * 0.4)],
+  timeline: () => [150, innerHeight * 0.65],
+}
+function resize(name, px, persist = true) {
+  const root = document.documentElement.style
+  if (px == null) root.removeProperty('--' + name)
+  else root.setProperty('--' + name, clamp(px, ...limits[name]()) + 'px')
+  if (!persist) return
+  if (px == null) delete sizes[name]
+  else sizes[name] = px
+  store.set('layout', sizes)
+}
+for (const [name, px] of Object.entries(sizes)) if (limits[name]) resize(name, px, false)
+// Sashes: the left one grows with the pointer, the right one and the timeline grow against it.
+for (const sash of document.querySelectorAll('[data-sash]')) {
+  const name = sash.dataset.sash
+  sash.onpointerdown = (e) => {
+    const el = { left: '#library', right: '#inspector', timeline: '#timeline' }[name]
+    const start = name === 'timeline' ? $(el).offsetHeight : $(el).offsetWidth
+    sash.classList.add('dragging')
+    gesture(
+      e,
+      (ev) =>
+        resize(
+          name,
+          name === 'left'
+            ? start + ev.clientX - e.clientX
+            : name === 'right'
+              ? start + e.clientX - ev.clientX
+              : start + e.clientY - ev.clientY,
+        ),
+      () => sash.classList.remove('dragging'),
+    )
+  }
+  sash.ondblclick = () => resize(name, null)
+}
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme
+  store.set('theme', theme)
+  button('theme').innerHTML = icon(theme === 'light' ? 'moon' : 'sun')
+  button('theme').title = theme === 'light' ? '切换到深色主题' : '切换到浅色主题'
+}
+setTheme(document.documentElement.dataset.theme || 'dark')
+// ⌘/Ctrl + wheel (and trackpad pinch) zooms the timeline around the pointer.
+$('#scroll').addEventListener(
+  'wheel',
+  (e) => {
+    if (!e.ctrlKey && !e.metaKey) return
+    e.preventDefault()
+    const scroller = $('#scroll'),
+      zoom = $('#zoom')
+    const x = e.clientX - scroller.getBoundingClientRect().left
+    const f = (scroller.scrollLeft + x) / tl.unit
+    zoom.value = clamp(+zoom.value - e.deltaY * (e.deltaMode ? 2 : 0.08), 0, 100)
+    tl.timeline(index, scene, selected)
+    scroller.scrollLeft = f * tl.unit - x
+    tl.cursor(frame, false)
+  },
+  { passive: false },
+)
 function fit() {
   const stage = $('#stage')
   screen.style.width =
@@ -1207,8 +1432,7 @@ new ResizeObserver(() => {
   tl.timeline(index, scene, selected)
   tl.cursor(frame)
 }).observe($('#scroll'))
-const first = index.list.find((o) => o.s.id === 'A05') || index.list[0]
-frame = first.start + Math.floor(first.s.n * 0.4)
+frame = 0
 const anchor = location.hash.slice(1)
 const linked = index.list.find((o) => o.s.id === anchor)
 if (linked) frame = linked.start + Math.floor(linked.s.n / 2)

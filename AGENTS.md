@@ -6,14 +6,17 @@
 
 | 路径 | 作用 |
 |---|---|
-| `cli/vvs.js` | 命令行入口：`open` `init` `validate` `info` |
-| `server.js` | 本地服务，`startServer({ project, port })`：界面文件来自本仓库，`/media` `/thumbs` `/exports` `/backups` 和 `project.json` 来自工程目录 |
-| `index.html`, `src/app.js` | 编辑器界面和交互状态 |
+| `cli/vvs.js` | 命令行入口：`open` `init` `validate` `info` `context` `render` |
+| `server.js` | 本地服务，`startServer({ project, port })`：界面文件来自本仓库，`/media` `/thumbs` `/exports` `/backups` 和 `project.json` 来自工程目录。`/api/events` 用 SSE 推送 project.json 的变化；`/api/context` 写入 `.studio/context.json` |
+| `index.html`, `src/app.js` | 编辑器界面和交互状态：实时同步、共享上下文、拆分对话框、面板拖动、主题 |
+| `src/theme.js` | 首次绘制前设置 `data-theme`，避免主题闪烁 |
+| `src/studio.css` | 所有颜色都来自 `:root[data-theme]` 里的变量，对应 VS Code 的 Dark Modern 和 Light Modern；新增样式不要写死颜色 |
+| `src/headless.html` | `vvs render` 用的空白页面 |
 | `src/ui.js` | 片段、图层、素材列表和属性面板的 HTML |
 | `src/timeline.js` | 时间线 |
-| `src/model.js` | 常量（1920×1080、30fps）、关键帧插值、`cutLayer`、`validate`；没有 DOM，Node 里也能 import |
+| `src/model.js` | 常量（1920×1080、30fps）、关键帧插值、`cutLayer`、`splitLayer`、`parseTime`、`validate`；没有 DOM，Node 里也能 import |
 | `src/render.js` | `paint()` / `compose()` 用 Canvas 2D 画图层；`Preview` 用 `<video>` 预览 |
-| `src/export.js` | Mediabunny（WebCodecs）逐帧解码、合成、编码 H.264 |
+| `src/export.js` | Mediabunny（WebCodecs）逐帧解码、合成、编码 H.264；`renderSheet()` 给 `vvs render` 出 PNG |
 | `examples/minimal/` | 示例工程，素材由 ffmpeg 生成；测试都基于它 |
 
 ## 约定

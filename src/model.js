@@ -5,6 +5,40 @@ export const clamp = (x, a, b) => Math.min(b, Math.max(a, x))
 export const uid = () => crypto.randomUUID().slice(0, 12)
 export const pad = (x) => String(x).padStart(2, '0')
 export const tc = (f) => pad(Math.floor(f / 1800)) + ':' + pad(Math.floor(f / 30) % 60) + ':' + pad(f % 30)
+// Parse a typed time into a frame number. Accepts 分:秒:帧 (00:10:00), 分:秒 (1:10), seconds (10, 2.5),
+// units (10s, 300f, 1分10秒5帧) and offsets from `from` (+15f, -1s). Returns NaN when unreadable.
+export function parseTime(raw, from = 0) {
+  let s = String(raw).trim().replace(/：/g, ':').replace(/\s+/g, '')
+  const sign = /^[+-]/.test(s) ? (s[0] === '-' ? -1 : 1) : 0
+  if (sign) s = s.slice(1)
+  let f = NaN
+  const units = s.match(/^(?:(\d+(?:\.\d+)?)(?:m|分))?(?:(\d+(?:\.\d+)?)(?:s|秒))?(?:(\d+)(?:f|帧))?$/)
+  if (s && units) f = (+units[1] || 0) * 60 * FPS + (+units[2] || 0) * FPS + (+units[3] || 0)
+  else if (/^\d+(\.\d+)?$/.test(s)) f = +s * FPS
+  else if (/^\d+:\d+(:\d+)?$/.test(s)) {
+    const [m, sec, fr = 0] = s.split(':').map(Number)
+    f = m * 60 * FPS + sec * FPS + fr
+  }
+  f = Math.round(f)
+  return sign ? from + sign * f : f
+}
+// Split one layer at scene frame t into two adjacent layers. Keyframes stay in scene time,
+// so both halves keep the same motion; the fade in stays with the first half, the fade out with the second.
+export function splitLayer(l, t) {
+  if (!(t > l.in && t < l.out)) return null
+  const a = structuredClone(l),
+    b = structuredClone(l)
+  a.out = t
+  a.fadeStart = l.fadeStart ?? l.in
+  delete a.fadeOut
+  b.in = t
+  b.fadeEnd = l.fadeEnd ?? l.out
+  delete b.fadeIn
+  b.id = uid()
+  b.name = l.name + ' · 后段'
+  if (l.type === 'video') b.offset = l.offset + (t - l.in) * l.speed
+  return [a, b]
+}
 export const visibleScenes = (scenes) => scenes.filter((s) => !s.hidden)
 export function indexScenes(project) {
   let total = 0

@@ -4,3 +4,4 @@ node_modules/
 *.part
 examples/*/exports/
 examples/*/backups/
+examples/*/.studio/

@@ -9,6 +9,9 @@ my-video/
   thumbs/        缩略图和时间线胶片条（可选）
   exports/       导出的 MP4（不进 git）
   backups/       每次保存前的上一版 project.json（不进 git）
+  .studio/       编辑器和 agent 的临时数据（不进 git）
+    context.json   编辑器当前的片段、帧号、选中图层，用 vvs context 查看
+    renders/       vvs render 的默认输出目录
 ```
 
 校验规则以 `src/model.js` 的 `validate()` 为准，出错时会指出是哪个片段或图层。改完可以运行 `vvs validate <dir>` 检查。

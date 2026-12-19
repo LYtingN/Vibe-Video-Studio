@@ -6,11 +6,11 @@
     <title>Vibe Video Studio</title>
     <link rel="icon" href="/src/logo.svg" />
     <link rel="stylesheet" href="/src/studio.css" />
+    <script src="/src/theme.js"></script>
   </head>
   <body>
     <header>
-      <img class="mark" src="/src/logo.svg" alt="" /><b class="brand">VIBE</b
-      ><span class="edition">STUDIO</span>
+      <img class="mark" src="/src/logo.svg" alt="" /><b class="brand">Vibe Video Studio</b>
       <i class="divider"></i>
       <details id="projectMenu">
         <summary>
@@ -27,6 +27,7 @@
       <div class="spacer"></div>
       <button title="撤销 ⌘Z" data-do="undo" data-icon="undo-2"></button>
       <button title="重做 ⇧⌘Z" data-do="redo" data-icon="redo-2"></button>
+      <button data-do="theme" data-compact></button>
       <i class="divider"></i>
       <button class="secondary" data-do="save" data-icon="save" title="保存工程 ⌘S">保存工程</button>
       <button class="primary" data-do="export" data-icon="upload">导出 MP4</button>
@@ -93,13 +94,15 @@
         </div>
       </section>
       <aside id="inspector"></aside>
+      <div class="sash" data-sash="left" title="拖动调整宽度，双击还原"></div>
+      <div class="sash" data-sash="right" title="拖动调整宽度，双击还原"></div>
     </main>
     <section id="timeline">
-      <div id="divider" title="拖动调整时间轴高度"></div>
+      <div class="sash" data-sash="timeline" title="拖动调整高度，双击还原"></div>
       <div class="tltools">
         <strong><i data-i="panels-top-left"></i>时间轴</strong><span id="sceneTag"></span>
         <i class="divider"></i>
-        <button data-do="split" data-icon="scissors" title="在当前帧拆分片段 S">拆分</button>
+        <button data-do="split" data-icon="scissors" title="按时间码拆分片段或选中图层 S">拆分</button>
         <button data-do="copy" data-icon="copy" title="复制选中图层或片段 ⌘D"></button>
         <button data-do="delete" data-icon="trash-2" title="删除选中图层或片段"></button>
         <button data-do="key" data-icon="diamond-plus" title="添加或移除变换关键帧 K">关键帧</button>
