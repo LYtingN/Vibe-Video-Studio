@@ -73,6 +73,31 @@ export function stretchLayer(l, base, out) {
   delete l.fadeEnd
   return l
 }
+// Speed up or slow down a whole scene, like changing a clip's speed in an editor: its length, every
+// layer's timing, keyframes and fades scale together, and media play faster or slower so each frame
+// still shows the same moment. scene.speed records the speed relative to the original scene.
+export function setSceneSpeed(s, speed) {
+  speed = Math.round(clamp(speed, ...SPEED) * 1000) / 1000
+  const f = speed / (s.speed || 1)
+  if (f === 1) return s
+  const scale = (t) => Math.round(t / f)
+  const n = Math.max(1, scale(s.n))
+  for (const l of s.layers) {
+    l.in = Math.min(scale(l.in), n - 1)
+    l.out = clamp(scale(l.out), l.in + 1, n)
+    if (l.keys) {
+      const seen = new Set()
+      l.keys = l.keys.map((k) => ({ ...k, t: scale(k.t) })).filter((k) => !seen.has(k.t) && seen.add(k.t))
+    }
+    for (const k of ['fadeIn', 'fadeOut']) if (l[k]) l[k] = Math.max(1, scale(l[k]))
+    for (const k of ['fadeStart', 'fadeEnd']) if (l[k] != null) l[k] = scale(l[k])
+    if (l.speed != null) l.speed = Math.round(l.speed * f * 1000) / 1000
+  }
+  s.n = n
+  if (speed === 1) delete s.speed
+  else s.speed = speed
+  return s
+}
 export const visibleScenes = (scenes) => scenes.filter((s) => !s.hidden)
 export function indexScenes(project) {
   let total = 0
@@ -165,7 +190,8 @@ export function validate(p) {
       (s.hidden !== undefined && typeof s.hidden !== 'boolean') ||
       typeof s.chapter !== 'string' ||
       typeof p.chapters[s.chapter] !== 'string' ||
-      (s.ref !== undefined && !(Number.isInteger(s.ref) && s.ref >= 0))
+      (s.ref !== undefined && !(Number.isInteger(s.ref) && s.ref >= 0)) ||
+      (s.speed !== undefined && !(s.speed > 0 && Number.isFinite(s.speed)))
     )
       reject()
     if (!(Number.isInteger(s.n) && s.n > 0) || !Array.isArray(s.layers)) reject()

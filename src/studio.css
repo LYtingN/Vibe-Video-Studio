@@ -565,12 +565,10 @@ button.active {
 .rebuilt {
   position: absolute;
   right: 9px;
-  bottom: 11px;
-  color: var(--faint);
-}
-.rebuilt svg.icon {
-  width: 12px;
-  height: 12px;
+  bottom: 10px;
+  font: 600 10px var(--mono);
+  font-style: normal;
+  color: var(--accent-text);
 }
 .selected,
 .selected:hover:not(:disabled) {
@@ -1201,6 +1199,26 @@ select {
   color: var(--accent-text);
   background: var(--accent-soft);
   border-radius: var(--radius);
+}
+.marquee {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+}
+#scroll.dropping,
+#stage.dropping {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+#dropline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  z-index: 6;
+  pointer-events: none;
+  background: var(--accent);
 }
 .pickbox {
   position: absolute;

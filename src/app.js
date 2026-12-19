@@ -18,6 +18,7 @@ import {
   diffProjects,
   setSpeed,
   stretchLayer,
+  setSceneSpeed,
 } from './model.js'
 import { Preview, mediaURL, mediaKind } from './render.js'
 import { loadComponents, component } from './components.js'
@@ -504,7 +505,9 @@ $('#rate').onchange = () => {
   playFrame = frame
   preview.stop()
 }
-function add(type, a) {
+// Add a layer at the current frame. Media may be placed by a drop: `at` centres it on a canvas
+// point, `fill` fits it to the frame, and video then runs for its own length.
+function add(type, a, { at: spot, fill } = {}) {
   const defaults = {
     text: {
       w: 850,
@@ -524,7 +527,7 @@ function add(type, a) {
   }
   let values = defaults[type]
   if (a) {
-    const scale = Math.min(680 / a.w, 500 / a.h)
+    const scale = fill ? Math.min(W / a.w, H / a.h) : Math.min(680 / a.w, 500 / a.h)
     values = {
       file: a.file,
       w: Math.round(a.w * scale),
@@ -545,6 +548,11 @@ function add(type, a) {
     out: scene.n,
     ...values,
   }
+  if (spot) {
+    l.x = Math.round(clamp(spot[0] - l.w / 2, -l.w / 2, W - l.w / 2))
+    l.y = Math.round(clamp(spot[1] - l.h / 2, -l.h / 2, H - l.h / 2))
+  }
+  if (a?.type === 'video') l.out = Math.min(scene.n, local + a.frames)
   remember()
   scene.layers.push(l)
   select(l.id)
@@ -784,6 +792,7 @@ function changeProp(input) {
   if (!l) {
     if (k === 'sceneName') scene.name = v
     else if (k === 'duration') resizeScene(v)
+    else if (k === 'sceneSpeed') applySceneSpeed(v)
   } else if (k === 'opacity') change(l, local, { opacity: v / 100 })
   else if (k === 'speed') return applySpeed(l, v, false)
   else if (k.startsWith('param:')) {
@@ -833,6 +842,13 @@ function applySpeed(l, speed, rerender = true) {
   } else toast('倍速 ' + l.speed + '× · ' + (l.out - l.in) + ' 帧')
   if (rerender) refresh()
 }
+function applySceneSpeed(speed) {
+  const before = scene.n,
+    ratio = local / before
+  setSceneSpeed(scene, speed)
+  frame = entry.start + Math.min(scene.n - 1, Math.round(ratio * scene.n))
+  toast(scene.id + ' 整段 ' + (scene.speed || 1) + '×：' + before + ' → ' + scene.n + ' 帧')
+}
 const panel = $('#inspector')
 panel.addEventListener('focusin', (e) => {
   if (e.target.dataset.prop) {
@@ -843,7 +859,7 @@ panel.addEventListener('focusin', (e) => {
 panel.addEventListener('input', (e) => {
   const el = e.target
   // Duration and speed apply on commit only: each keystroke would otherwise resize the layer.
-  if (!el.dataset.prop || el.dataset.prop === 'duration' || el.dataset.prop === 'speed') return
+  if (!el.dataset.prop || ['duration', 'speed', 'sceneSpeed'].includes(el.dataset.prop)) return
   if (!el.dataset.editing) {
     remember()
     el.dataset.editing = 'true'
@@ -862,7 +878,7 @@ panel.addEventListener('change', (e) => {
   if (!el.dataset.editing) remember()
   changeProp(el)
   delete el.dataset.editing
-  if (el.dataset.prop === 'speed') return refresh()
+  if (el.dataset.prop === 'speed' || el.dataset.prop === 'sceneSpeed') return refresh()
   // Keep this form mounted so a blur does not swallow the next click or Tab.
   index = indexScenes(project)
   locate()
@@ -1155,13 +1171,15 @@ async function importAsset(file) {
     if (isVideo && (!isFinite(el.duration) || el.duration <= 0)) throw Error('无效时长')
     const r = await request('/api/import?name=' + encodeURIComponent(file.name), file)
     remember()
-    project.library.unshift({
+    const entry = {
       file: r.file,
       type: isVideo ? 'video' : 'image',
       w: el.videoWidth || el.naturalWidth,
       h: el.videoHeight || el.naturalHeight,
       frames: isVideo ? Math.max(1, Math.round(el.duration * 30)) : 0,
-    })
+    }
+    project.library.unshift(entry)
+    return entry
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -1203,7 +1221,7 @@ $('#opener').onchange = async (e) => {
 function help() {
   showDialog(
     '操作指南',
-    '<div class="dlgbody help"><p>点击左边片段定位到中间帧。点击画布选择图层，拖动定位，缩放手柄默认等比，按 Shift 可自由缩放。双击文字修改内容。</p><p>按 K 在当前帧添加变换关键帧，再移到下一帧或指定时间调整位置，自动生成关键帧。拖时间条两端修剪图层。</p><p>时间码按 分 : 秒 : 帧 显示。片段和图层的结束帧不参与显示。影片竖线可拖动定位。</p><p>空格　播放或暂停<br>← / →　逐帧　　Shift + ← / →　逐秒<br>T　文字　　G　辅助线　　V　对照原片<br>⌘S　保存　　⌘Z　撤销　　⇧⌘Z　重做<br>⌘D　复制　　S　按时间码拆分　　K　关键帧<br>⌘ / Ctrl + 滚轮　缩放时间轴<br>Shift 或 ⌘ 点击　多选图层　　⌘A　选中片段内全部图层</p><p>点击时间轴上的图层条只会选中它，播放头不动。多选后拖动可以整体移动时间或位置。视频图层的倍速可以在属性面板里调，也可以按住 ⌥/Alt 拖动图层条的右端直接拉伸。</p><p>拆分时可输入 00:10:00、10s、300f 或 +15f。选中图层时只拆该图层，否则拆整个片段。拖动面板边缘可调整宽度，双击还原。agent 修改 project.json 后编辑器会自动刷新。</p></div>',
+    '<div class="dlgbody help"><p>点击左边片段定位到中间帧。点击画布选择图层，拖动定位，缩放手柄默认等比，按 Shift 可自由缩放。双击文字修改内容。</p><p>按 K 在当前帧添加变换关键帧，再移到下一帧或指定时间调整位置，自动生成关键帧。拖时间条两端修剪图层。</p><p>时间码按 分 : 秒 : 帧 显示。片段和图层的结束帧不参与显示。影片竖线可拖动定位。</p><p>空格　播放或暂停<br>← / →　逐帧　　Shift + ← / →　逐秒<br>T　文字　　G　辅助线　　V　对照原片<br>⌘S　保存　　⌘Z　撤销　　⇧⌘Z　重做<br>⌘D　复制　　S　按时间码拆分　　K　关键帧<br>⌘ / Ctrl + 滚轮　缩放时间轴<br>Shift 或 ⌘ 点击　多选图层　　⌘A　选中片段内全部图层<br>时间轴空白处拖动，或 Shift + 拖动　框选</p><p>片段属性里可以整段变速。素材可以从素材库或访达直接拖到时间轴、画布或片段轨道上。</p><p>点击时间轴上的图层条只会选中它，播放头不动。多选后拖动可以整体移动时间或位置。视频图层的倍速可以在属性面板里调，也可以按住 ⌥/Alt 拖动图层条的右端直接拉伸。</p><p>拆分时可输入 00:10:00、10s、300f 或 +15f。选中图层时只拆该图层，否则拆整个片段。拖动面板边缘可调整宽度，双击还原。agent 修改 project.json 后编辑器会自动刷新。</p></div>',
   )
 }
 async function action(a, el) {
@@ -1420,6 +1438,10 @@ async function action(a, el) {
       ids.slice(0, -1).forEach((id) => picked.add(id))
       return select(ids.at(-1), false, true)
     }
+    case 'sceneSpeed':
+      remember()
+      applySceneSpeed(+el.dataset.v)
+      return refresh()
     case 'setSpeed':
       if (!l) return
       remember()
@@ -1712,7 +1734,8 @@ $('#strip').onpointerdown = (e) => {
     f = tl.frameAt(e.clientX)
   if (!bar) {
     if (e.target.closest('.clip')) select('')
-    return scrub(e)
+    // The ruler and the scene row scrub; empty track space starts a box selection.
+    return e.target.closest('.sticky') ? scrub(e) : boxSelect(e)
   }
   const obj = index.list.find((o) => o.s.id === bar.dataset.owner)
   const l = obj.s.layers.find((l) => l.id === bar.dataset.id)
@@ -1725,7 +1748,9 @@ $('#strip').onpointerdown = (e) => {
     if (!l.locked) dragKey(e, obj, l, +k)
     return
   }
-  if (e.shiftKey || e.metaKey || e.ctrlKey) return togglePick(l.id)
+  // With Shift or ⌘/Ctrl, a click toggles this bar and a drag draws a selection box, even
+  // starting on a bar: dense timelines have little empty space to start one from.
+  if (e.shiftKey || e.metaKey || e.ctrlKey) return boxSelect(e, l.id)
   const member = l.id === selected || picked.has(l.id)
   if (!member) select(l.id)
   else promote(l.id)
@@ -1784,6 +1809,112 @@ $('#strip').onpointerdown = (e) => {
       else if (member && picked.size) select(l.id)
     },
   )
+}
+// Box selection on the tracks: drag a rectangle to select every bar it touches in the scene under
+// the pointer; Shift or ⌘/Ctrl adds to the current selection. Without a drag, a click on empty space
+// moves the playhead and a modified click on a bar toggles that bar.
+function boxSelect(e, clicked) {
+  const strip = $('#strip')
+  const start = tl.frameAt(e.clientX)
+  if (loc(start).s !== scene) seek(start)
+  const keep = e.shiftKey || e.metaKey || e.ctrlKey
+  const base = new Set(keep ? [selected, ...picked].filter(Boolean) : [])
+  const origin = strip.getBoundingClientRect()
+  const x0 = e.clientX - origin.left,
+    y0 = e.clientY - origin.top
+  const band = document.createElement('div')
+  band.className = 'marquee'
+  let chosen = base,
+    moved = false
+  gesture(
+    e,
+    (ev) => {
+      const x1 = ev.clientX - origin.left,
+        y1 = ev.clientY - origin.top
+      if (!moved && Math.hypot(x1 - x0, y1 - y0) < 4) return
+      if (!moved) strip.append(band)
+      moved = true
+      const r = { l: Math.min(x0, x1), t: Math.min(y0, y1), r: Math.max(x0, x1), b: Math.max(y0, y1) }
+      Object.assign(band.style, { left: r.l + 'px', top: r.t + 'px', width: r.r - r.l + 'px', height: r.b - r.t + 'px' })
+      chosen = new Set(base)
+      for (const b of strip.querySelectorAll('.block[data-owner="' + scene.id + '"]')) {
+        const hit = b.offsetLeft < r.r && b.offsetLeft + b.offsetWidth > r.l && b.offsetTop < r.b && b.offsetTop + b.offsetHeight > r.t
+        if (hit) chosen.add(b.dataset.id)
+        b.classList.toggle('picked', chosen.has(b.dataset.id))
+      }
+    },
+    (ev) => {
+      band.remove()
+      if (!moved) return clicked ? togglePick(clicked) : seek(tl.frameAt(ev.clientX))
+      const ids = scene.layers.map((l) => l.id).filter((id) => chosen.has(id))
+      picked.clear()
+      ids.slice(0, -1).forEach((id) => picked.add(id))
+      select(ids.at(-1) || '', false, true)
+      if (ids.length > 1) toast('已选中 ' + ids.length + ' 个图层')
+    },
+  )
+}
+// Drop media on the timeline (at that frame, fitted to the frame; on the scene row it becomes a new
+// scene after the one there) or on the canvas (at the current frame, centred where it lands).
+// Files from Finder are imported first; dropped on the media panel they are only imported.
+const dragKind = (e) =>
+  e.dataTransfer.types.includes('application/x-vvs-asset') ? 'asset' : e.dataTransfer.types.includes('Files') ? 'files' : null
+list.addEventListener('dragstart', (e) => {
+  const tile = e.target.closest('.asset')
+  if (!tile) return
+  e.dataTransfer.setData('application/x-vvs-asset', tile.dataset.asset)
+  e.dataTransfer.effectAllowed = 'copy'
+})
+async function droppedAssets(e) {
+  const idx = e.dataTransfer.getData('application/x-vvs-asset')
+  if (idx !== '') return [project.library[+idx]]
+  const assets = []
+  for (const f of e.dataTransfer.files)
+    try {
+      assets.push(await importAsset(f))
+    } catch (error) {
+      toast(error.message)
+    }
+  return assets
+}
+// A file dropped anywhere else would make the browser open it and leave the editor.
+for (const type of ['dragover', 'drop']) window.addEventListener(type, (e) => dragKind(e) === 'files' && e.preventDefault())
+for (const zone of [$('#scroll'), $('#stage'), $('#library')]) {
+  zone.addEventListener('dragover', (e) => {
+    if (!dragKind(e) || (zone.id === 'library' && dragKind(e) !== 'files')) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    zone.classList.add('dropping')
+    if (zone.id === 'scroll') {
+      const line = $('#dropline')
+      line.hidden = false
+      line.style.left = $('#gutter').offsetWidth + tl.frameAt(e.clientX) * tl.unit - zone.scrollLeft + 'px'
+    }
+  })
+  zone.addEventListener('dragleave', (e) => {
+    if (zone.contains(e.relatedTarget)) return
+    zone.classList.remove('dropping')
+    $('#dropline').hidden = true
+  })
+  zone.addEventListener('drop', async (e) => {
+    if (!dragKind(e)) return
+    e.preventDefault()
+    zone.classList.remove('dropping')
+    $('#dropline').hidden = true
+    pause()
+    const onRow = !!e.target.closest('.filmstrip'),
+      f = tl.frameAt(e.clientX),
+      spot = point(e)
+    const assets = await droppedAssets(e)
+    if (!assets.length) return
+    if (zone.id === 'library') return switchTab('media')
+    if (zone.id === 'scroll') seek(onRow ? loc(f).start : f)
+    for (const a of assets) {
+      if (zone.id === 'scroll' && onRow) useAsset(a, 'insert')
+      else add(a.type, a, zone.id === 'stage' ? { at: spot } : { fill: true })
+    }
+    toast('已添加 ' + assets.length + ' 个素材')
+  })
 }
 // Drag a keyframe diamond along the layer: whole frames, inside the layer's in/out,
 // never onto another keyframe. The playhead follows so the canvas shows the moved pose.

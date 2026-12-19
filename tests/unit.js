@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { validate, cutLayer, at, indexScenes, parseTime, splitLayer, setSpeed, stretchLayer } from '../src/model.js'
+import { validate, cutLayer, at, indexScenes, parseTime, splitLayer, setSpeed, stretchLayer, setSceneSpeed } from '../src/model.js'
 import { startServer } from '../server.js'
 
 const example = 'examples/minimal'
@@ -66,6 +66,26 @@ assert.deepEqual([stretched.out, stretched.speed, stretched.keys[0].t], [130, 0.
 // The fastest whole-frame length within 16x: 60 source frames in 4 frames is 15x.
 assert.equal(stretchLayer({ ...base }, base, 11).speed, 15)
 console.log('Layer speed and stretch OK')
+
+// Scene speed: 2x halves the scene and every layer's timing; media play twice as fast, so each
+// output frame still shows the same source moment. Going back to 1x restores the timing.
+const sceneA = {
+  n: 120,
+  layers: [
+    { id: 'v', type: 'video', in: 0, out: 120, offset: 30, speed: 1.5 },
+    { id: 't', type: 'text', in: 20, out: 100, fadeIn: 10, keys: [{ t: 20 }, { t: 60 }] },
+  ],
+}
+const sourceAt = (l, t) => l.offset + (t - l.in) * l.speed
+const before = sourceAt(sceneA.layers[0], 80)
+setSceneSpeed(sceneA, 2)
+assert.deepEqual([sceneA.n, sceneA.speed, sceneA.layers[0].speed], [60, 2, 3])
+assert.equal(sourceAt(sceneA.layers[0], 40), before)
+assert.deepEqual([sceneA.layers[1].in, sceneA.layers[1].out, sceneA.layers[1].fadeIn], [10, 50, 5])
+assert.deepEqual(sceneA.layers[1].keys.map((k) => k.t), [10, 30])
+setSceneSpeed(sceneA, 1)
+assert.deepEqual([sceneA.n, sceneA.speed, sceneA.layers[1].in, sceneA.layers[0].speed], [120, undefined, 20, 1.5])
+console.log('Scene speed OK')
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vvs-unit-'))
 try {

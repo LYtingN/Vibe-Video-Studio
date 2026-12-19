@@ -373,8 +373,53 @@ try {
   console.log('Scene MP4 export', meta.width, meta.height, meta.nb_frames, 'frames OK')
   assert.deepEqual(errors, [])
 
-  // History: every save and outside edit is a version; restoring saves a new, labelled version.
   await page.keyboard.press('Escape')
+  // Media dragged from the library: onto the canvas at the current frame, onto a track at a frame.
+  await click('[data-tab=scenes]')
+  await click('[data-scene=A01]')
+  await cmd('fit')
+  await click('[data-tab=media]')
+  const a01Bars = () => page.locator('.block[data-owner="A01"]').count()
+  const barsBefore = await a01Bars()
+  const simTile = loc('.asset[title="sim.mp4"]')
+  await simTile.dragTo(loc('#stage'), { targetPosition: { x: 120, y: 120 } })
+  await page.waitForFunction((n) => document.querySelectorAll('.block[data-owner="A01"]').length === n + 1, barsBefore)
+  const unit3 = await page.evaluate(async () => (await import('/src/timeline.js')).unit)
+  await simTile.dragTo(loc('#scroll'), { targetPosition: { x: 30 * unit3 + 1, y: 76 + 31 * 2 + 10 } })
+  await page.waitForFunction((n) => document.querySelectorAll('.block[data-owner="A01"]').length === n + 2, barsBefore)
+  assert.equal(await loc('[data-prop=in]').inputValue(), '30')
+  console.log('Drag media onto canvas and timeline OK')
+
+  // Box selection on the tracks selects every bar the rectangle touches.
+  const tracks = await loc('#scroll').boundingBox()
+  await page.mouse.move(tracks.x + 3 * unit3, tracks.y + 80)
+  await page.mouse.down()
+  await page.mouse.move(tracks.x + 85 * unit3, tracks.y + 76 + 31 * 4 + 5, { steps: 6 })
+  await page.mouse.up()
+  assert((await page.locator('.block:is(.picked, .current)[data-owner="A01"]').count()) >= 3)
+  assert(await loc('.multi').isVisible())
+  // With Shift, a box can start on a bar, since busy timelines have no empty space.
+  await page.keyboard.press('Escape')
+  const firstBar = await loc('.block[data-owner="A01"]').boundingBox()
+  await page.keyboard.down('Shift')
+  await page.mouse.move(firstBar.x + 4, firstBar.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(firstBar.x + 40, firstBar.y + 31 * 2 + 5, { steps: 5 })
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  // Rows 0–2 around frames 31–41: the track drop (from 30) and the logo (from 10); the canvas drop starts at 45.
+  assert.equal(await page.locator('.block:is(.picked, .current)[data-owner="A01"]').count(), 2)
+  console.log('Box selection on tracks OK')
+
+  // Scene speed: the whole scene at 2x is half as long; back to 1x restores it.
+  await page.keyboard.press('Escape')
+  await click('[data-do=sceneSpeed][data-v="2"]')
+  assert.equal(await loc('[data-prop=duration]').inputValue(), '45')
+  await click('[data-do=sceneSpeed][data-v="1"]')
+  assert.equal(await loc('[data-prop=duration]').inputValue(), '90')
+  console.log('Scene speed OK')
+
+  // History: every save and outside edit is a version; restoring saves a new, labelled version.
   await click('[data-tab=history]')
   await page.waitForSelector('#list .version')
   assert((await page.locator('#list .version').count()) >= 3)

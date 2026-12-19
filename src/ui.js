@@ -102,7 +102,7 @@ export function library(project, s, selected, tab, query, folded) {
         '<em>·</em>' +
         (item.n / 30).toFixed(2) +
         ' s</small></div>' +
-        (item.kind ? '<i class="rebuilt" title="' + esc(item.kind) + '">' + icon('layers') + '</i>' : '') +
+        (item.speed && item.speed !== 1 ? '<i class="rebuilt">' + item.speed + '×</i>' : '') +
         '</button>'
     }
   } else if (tab === 'layers') {
@@ -137,7 +137,7 @@ export function library(project, s, selected, tab, query, folded) {
         esc(a.file) +
         '" data-asset="' +
         idx +
-        '"><div>' +
+        '" draggable="true"><div>' +
         (a.type === 'video' && !a.thumb
           ? '<video src="' + src + '#t=0.1" muted preload="metadata"></video>'
           : '<img src="' + src + '" class="' + a.type + '" loading="lazy">') +
@@ -291,12 +291,20 @@ export function inspector(s, l, t, project, start, index, count) {
         '</p>',
       '<span class="tag">' + s.id + '</span>',
     )
-    // kind and desc are free-form notes, written by people or agents.
+    // The whole scene as one clip: speed scales its length, every layer's timing and keyframes.
+    const speed = s.speed || 1
     html += group(
-      '片段说明',
-      (s.kind ? '<div class="kind">' + icon('layers') + esc(s.kind) + '</div>' : '') +
-        (s.desc ? '<p>' + esc(s.desc) + '</p>' : '') +
-        row(btn('layers', 'layers', '查看片段图层', '查看 ' + s.layers.length + ' 个图层', 'class="wide"')),
+      '倍速',
+      row(
+        num('sceneSpeed', '倍速', speed, 0.05, 16, 0.05, '×'),
+        '<span class="hint">原长 ' + Math.round(s.n * speed) + ' 帧</span>',
+      ) +
+        '<div class="row presets">' +
+        [0.25, 0.5, 1, 1.5, 2, 4]
+          .map((v) => '<button data-do="sceneSpeed" data-v="' + v + '"' + (v === speed ? ' class="active"' : '') + '>' + v + '×</button>')
+          .join('') +
+        '</div><p>整段加速或减速：片段长度、所有图层的时间、关键帧和淡入淡出一起缩放，视频按同样比例变速。</p>',
+      speed === 1 ? '' : '相对原片',
     )
     html += group(
       '片段顺序',
