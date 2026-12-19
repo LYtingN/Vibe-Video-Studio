@@ -194,6 +194,9 @@
   <path d="m13.41 13.41 4.18 4.18" />
   <circle cx="12" cy="12" r="2" />
 </symbol>
+<symbol id="x" viewBox="0 0 24 24">  <path d="M18 6 6 18" />
+  <path d="m6 6 12 12" />
+</symbol>
 <symbol id="replace" viewBox="0 0 24 24">  <path d="M14 4a1 1 0 0 1 1-1" />
   <path d="M15 10a1 1 0 0 1-1-1" />
   <path d="M21 4a1 1 0 0 0-1-1" />

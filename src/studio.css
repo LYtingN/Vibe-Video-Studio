@@ -1432,12 +1432,23 @@ p.keyhint {
 }
 .diamond {
   position: absolute;
-  width: 8px;
-  height: 8px;
+  z-index: 2;
+  width: 9px;
+  height: 9px;
   background: var(--key);
   transform: translateX(-50%) rotate(45deg);
-  cursor: pointer;
+  cursor: ew-resize;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+/* A larger invisible hit area; keyframes are easy to miss at 9 px. */
+.diamond:before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+.diamond:hover {
+  background: var(--fg-strong);
+  box-shadow: 0 0 0 1.5px var(--key);
 }
 #head {
   position: absolute;
@@ -1545,6 +1556,20 @@ dialog::backdrop {
 .dlgbody .wide {
   margin-top: 8px;
   height: 32px;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.pair label {
+  min-width: 0;
+}
+#picked {
+  color: var(--accent-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .choice {
   display: grid;

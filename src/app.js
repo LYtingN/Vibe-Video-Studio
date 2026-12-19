@@ -772,30 +772,89 @@ function showDialog(title, content) {
   if (!modal.open) modal.showModal()
 }
 let exportJob = null
+// Export settings are remembered per viewer. A chosen save location goes through the browser's
+// own save dialog (File System Access API), so the file can land in any folder.
+let saveHandle = null
+const sizes4K = [
+  [2160, '3840 × 2160　4K'],
+  [1440, '2560 × 1440　2K'],
+  [1080, '1920 × 1080　全高清'],
+  [720, '1280 × 720'],
+  [480, '854 × 480　预览'],
+]
+function exportName(scope) {
+  return project.name + '-' + (scope === 'all' ? 'full' : scope === 'chapter' ? scene.chapter : scene.id)
+}
 function exportDialog() {
+  const last = store.get('export') || {}
+  const height = last.height || 1080,
+    fps = last.fps || 30
+  const option = (value, label, chosen) =>
+    '<option value="' + value + '"' + (value === chosen ? ' selected' : '') + '>' + label + '</option>'
+  const canPick = typeof window.showSaveFilePicker === 'function'
+  saveHandle = null
   showDialog(
     '导出 MP4',
-    '<div class="dlgbody"><p>导出范围</p><select id="extent"><option value="all">完整工程 · ' +
-      tc(index.total) +
-      '</option><option value="scene">当前片段 · ' +
-      esc(scene.id + ' ' + scene.name) +
-      '</option><option value="chapter">当前章节 · ' +
-      esc(scene.chapter) +
-      '</option></select><p>输出尺寸</p><select id="quality"><option value="1080">1920 × 1080　全高清</option><option value="720">1280 × 720　预览</option></select><p>H.264　·　30 fps　·　无音轨</p><p>文件写入工程的 exports 文件夹。导出期间请保持页面打开。</p><button class="primary wide" data-do="render">开始导出</button></div>',
+    '<div class="dlgbody"><p>导出范围</p><select id="extent">' +
+      option('all', '完整工程 · ' + tc(index.total), 'all') +
+      option('scene', '当前片段 · ' + esc(scene.id + ' ' + scene.name)) +
+      option('chapter', '当前章节 · ' + esc(scene.chapter + ' ' + (project.chapters[scene.chapter] || ''))) +
+      '</select><div class="pair"><label><p>尺寸</p><select id="quality">' +
+      sizes4K.map(([h, label]) => option(h, label, height)).join('') +
+      '</select></label><label><p>帧率</p><select id="fps">' +
+      [24, 25, 30, 50, 60].map((f) => option(f, f + ' fps' + (f === 30 ? '（工程帧率）' : ''), fps)).join('') +
+      '</select></label></div><p>文件名</p><input id="exportName" spellcheck="false" value="' +
+      esc(exportName('all')) +
+      '" /><p>保存位置</p><div class="choice">' +
+      '<label><input type="radio" name="dest" value="project"' +
+      (last.dest !== 'pick' || !canPick ? ' checked' : '') +
+      ' />工程的 exports 文件夹</label>' +
+      '<label><input type="radio" name="dest" value="pick"' +
+      (!canPick ? ' disabled' : last.dest === 'pick' ? ' checked' : '') +
+      ' />选择文件夹…<span id="picked"></span></label></div>' +
+      '<p class="hint">H.264 · 无音轨。工程以 30 fps 编辑，其他帧率按真实时间重新采样。导出期间请保持页面打开。</p>' +
+      '<button class="primary wide" data-do="render">开始导出</button></div>',
   )
+  $('#extent').onchange = () => ($('#exportName').value = exportName($('#extent').value))
+  // Choosing "选择文件夹…" opens the save dialog at once, while the click still counts as a user action.
+  modal.querySelector('[name=dest][value=pick]').onchange = () =>
+    pickSaveLocation().catch(() => {
+      if (!saveHandle) modal.querySelector('[name=dest][value=project]').checked = true
+    })
+}
+async function pickSaveLocation() {
+  const name = ($('#exportName').value.trim() || exportName($('#extent').value)).replace(/\.mp4$/i, '') + '.mp4'
+  saveHandle = await window.showSaveFilePicker({
+    id: 'vvs-export',
+    suggestedName: name,
+    types: [{ description: 'MP4 视频', accept: { 'video/mp4': ['.mp4'] } }],
+  })
+  $('#picked').textContent = ' · ' + saveHandle.name
+  $('#exportName').value = saveHandle.name.replace(/\.mp4$/i, '')
 }
 async function render() {
   if (exportJob) return
   const scope = $('#extent').value,
-    height = +$('#quality').value
+    height = +$('#quality').value,
+    fps = +$('#fps').value,
+    dest = modal.querySelector('[name=dest]:checked').value
+  const name = ($('#exportName').value.trim() || exportName(scope)).replace(/\.mp4$/i, '') + '.mp4'
+  // The save dialog needs this click's user activation, so ask before encoding starts.
+  if (dest === 'pick' && !saveHandle) {
+    try {
+      await pickSaveLocation()
+    } catch {
+      return
+    }
+  }
+  store.set('export', { height, fps, dest })
   const scenes =
     scope === 'all'
       ? project.scenes
       : scope === 'chapter'
         ? project.scenes.filter((s) => s.chapter === scene.chapter)
         : [scene]
-  const name =
-    project.name + '-' + (scope === 'all' ? 'full' : scope === 'chapter' ? scene.chapter : scene.id) + '.mp4'
+  const handle = dest === 'pick' ? saveHandle : null
   exportJob = new AbortController()
   showDialog(
     '正在导出',
@@ -807,7 +866,7 @@ async function render() {
     const blob = await encode(
       project,
       scenes,
-      height,
+      { height, fps },
       (done, total, id) => {
         $('progress').value = done / total
         $('#progress').textContent =
@@ -817,15 +876,25 @@ async function render() {
     )
     signal.throwIfAborted()
     $('#progress').textContent = '写入文件…'
-    const r = await request('/api/export?name=' + encodeURIComponent(name), blob)
-    showDialog(
-      '导出完成',
-      '<div class="dlgbody"><p>' +
-        esc(r.file) +
-        '</p><a class="primary wide" href="/' +
-        encodeURI(r.file) +
-        '" target="_blank" rel="noopener">查看成片</a></div>',
-    )
+    if (handle) {
+      const writable = await handle.createWritable()
+      await writable.write(blob)
+      await writable.close()
+      showDialog(
+        '导出完成',
+        '<div class="dlgbody"><p>已保存为 ' + esc(handle.name) + '（' + height + 'p · ' + fps + ' fps），位置是你刚才选择的文件夹。</p></div>',
+      )
+    } else {
+      const r = await request('/api/export?name=' + encodeURIComponent(name), blob)
+      showDialog(
+        '导出完成',
+        '<div class="dlgbody"><p>' +
+          esc(folder + '/' + r.file) +
+          '</p><a class="primary wide" href="/' +
+          encodeURI(r.file) +
+          '" target="_blank" rel="noopener">查看成片</a></div>',
+      )
+    }
   } catch (e) {
     if (signal.aborted) {
       modal.close()
@@ -1437,6 +1506,7 @@ $('#strip').onpointerdown = (e) => {
   const target = k != null ? +k : clamp(f - obj.start, l.in, l.out - 1)
   seek(obj.start + target)
   select(l.id)
+  if (k != null && !l.locked) return dragKey(e, obj, l, +k)
   if (l.locked || k != null) return
   const start = l.in,
     end = l.out,
@@ -1479,6 +1549,45 @@ $('#strip').onpointerdown = (e) => {
     },
     () => {
       if (moved) refresh()
+    },
+  )
+}
+// Drag a keyframe diamond along the layer: whole frames, inside the layer's in/out,
+// never onto another keyframe. The playhead follows so the canvas shows the moved pose.
+function dragKey(e, obj, l, from) {
+  const key = l.keys.find((k) => k.t === from)
+  if (!key) return
+  const taken = new Set(l.keys.filter((k) => k !== key).map((k) => k.t))
+  let moved = false
+  gesture(
+    e,
+    (ev) => {
+      const t = clamp(from + Math.round((ev.clientX - e.clientX) / tl.unit), l.in, l.out - 1)
+      if (t === key.t || taken.has(t)) return
+      if (!moved) {
+        remember()
+        moved = true
+      }
+      // select() re-rendered the timeline, so look the diamond up instead of keeping e.target.
+      const diamond = $('.current.block .diamond[data-k="' + key.t + '"]')
+      key.t = t
+      l.keys.sort((a, b) => a.t - b.t)
+      if (diamond) {
+        diamond.dataset.k = t
+        diamond.style.left = (t - l.in) * tl.unit + 'px'
+      }
+      frame = obj.start + t
+      locate()
+      time()
+      draw()
+      selection()
+      props()
+    },
+    () => {
+      if (moved) {
+        refresh()
+        toast('关键帧已移到第 ' + key.t + ' 帧')
+      }
     },
   )
 }

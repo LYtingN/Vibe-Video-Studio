@@ -264,15 +264,33 @@ try {
   assert.equal(await loc('[data-prop=in]').inputValue(), '10')
   console.log('Split a layer at a typed timecode OK')
 
+  // Drag the arrow's last keyframe (frame 59) back to frame 40; undo puts it back.
+  await click('#list [data-layer="B02-arrow"]')
+  const diamond = await loc('.current.block .diamond[data-k="59"]').boundingBox()
+  const unit = await page.evaluate(async () => (await import('/src/timeline.js')).unit)
+  await page.mouse.move(diamond.x + diamond.width / 2, diamond.y + diamond.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(diamond.x + diamond.width / 2 - 19 * unit, diamond.y + diamond.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForSelector('.current.block .diamond[data-k="40"]')
+  assert.equal(await read('#clock'), '00:08:10')
+  await cmd('undo')
+  await page.waitForSelector('.current.block .diamond[data-k="59"]')
+  console.log('Drag a keyframe on the timeline OK')
+
   await cmd('export')
   await loc('#extent').selectOption('scene')
   await loc('#quality').selectOption('720')
+  await loc('#fps').selectOption('60')
+  await loc('#exportName').fill('B02-60fps')
   await cmd('render')
   await page.waitForSelector('.dlgbody a', { timeout: 25000 })
   const film = dir + '/exports/' + fs.readdirSync(dir + '/exports')[0]
   const meta = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', film])).streams[0]
   assert.equal(meta.height, 720)
-  assert.equal(+meta.nb_frames, p.scenes.find((s) => s.id === 'B02').n)
+  assert.equal(meta.r_frame_rate, '60/1')
+  assert.equal(+meta.nb_frames, p.scenes.find((s) => s.id === 'B02').n * 2)
+  assert.match(path.basename(film), /^B02-60fps-/)
   console.log('Scene MP4 export', meta.width, meta.height, meta.nb_frames, 'frames OK')
   assert.deepEqual(errors, [])
 

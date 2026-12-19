@@ -20,35 +20,48 @@ async function ensureFonts(scenes) {
   if (!fonts.length) throw Error('未加载 Source Sans 3 字体，请刷新编辑器后重试')
 }
 
-// Decode each distinct source timeline once, including grids cut from a single MP4.
-export async function encode(project, selection, height, progress, signal) {
+// Export at any frame rate: output frame k shows timeline position k × 30 / fps, so video, keyframes
+// and fades are sampled at true time rather than repeated or dropped whole frames.
+// Each distinct source timeline is decoded once, including grids cut from a single MP4.
+export async function encode(project, selection, { height = 1080, fps = FPS } = {}, progress, signal) {
   const scenes = visibleScenes(selection)
   if (!scenes.length) throw Error('没有可导出的片段')
   await ensureFonts(scenes)
   if (!window.VideoEncoder || !window.VideoDecoder) throw Error('请用 Chrome 在本地地址打开，以启用视频编码')
   const canvas = document.createElement('canvas')
-  canvas.width = (height * W) / H
+  canvas.width = Math.round((height * W) / H / 2) * 2
   canvas.height = height
   const ctx = canvas.getContext('2d', { alpha: false })
-  ctx.scale(height / H, height / H)
+  ctx.scale(canvas.width / W, height / H)
   const output = new Output({
     format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
     target: new BufferTarget(),
   })
   const track = new CanvasSource(canvas, {
     codec: 'avc',
-    bitrate: height === 1080 ? 16000000 : 6500000,
+    bitrate: Math.min(60e6, Math.round(canvas.width * height * fps * 0.26)),
     keyFrameInterval: 2,
   })
-  output.addVideoTrack(track, { frameRate: FPS })
+  output.addVideoTrack(track, { frameRate: fps })
   const assets = new Map(project.library.map((a) => [a.file, a]))
   const inputs = new Map(),
     images = new Map()
-  const total = scenes.reduce((a, s) => a + s.n, 0)
+  // Output frames per scene, as positions in the scene's own (30 fps) frame time.
+  const ratio = FPS / fps
+  let base = 0
+  const plans = scenes.map((s) => {
+    const first = Math.ceil(base / ratio - 1e-6),
+      last = Math.ceil((base + s.n) / ratio - 1e-6)
+    const times = []
+    for (let k = first; k < last; k++) times.push(Math.round((k * ratio - base) * 1e6) / 1e6)
+    base += s.n
+    return { s, times }
+  })
+  const total = plans.reduce((a, p) => a + p.times.length, 0)
   let frame = 0
   await output.start()
   try {
-    for (const s of scenes) {
+    for (const { s, times } of plans) {
       signal.throwIfAborted()
       const streams = new Map()
       for (const l of s.layers) {
@@ -66,27 +79,27 @@ export async function encode(project, selection, height, progress, signal) {
         }
         if (!streams.has(key)) streams.set(key, { times: new Map(), sink: inputs.get(l.file).sink })
         const obj = streams.get(key)
-        for (let t = l.in; t < l.out; t++) obj.times.set(t, sampleTime(l, t, assets.get(l.file)))
+        times.forEach((t, i) => active(l, t) && obj.times.set(i, sampleTime(l, t, assets.get(l.file))))
       }
       for (const obj of streams.values()) {
         const values = [...obj.times].sort((a, b) => a[0] - b[0]).map((pair) => pair[1])
         obj.iter = obj.sink.samplesAtTimestamps(values)
       }
       try {
-        for (let t = 0; t < s.n; t++) {
+        for (let i = 0; i < times.length; i++) {
           signal.throwIfAborted()
           const samples = new Map()
           try {
             for (const [key, obj] of streams) {
-              if (!obj.times.has(t)) continue
+              if (!obj.times.has(i)) continue
               const { value } = await obj.iter.next()
-              if (!value) throw Error('解码失败，片段 ' + s.id + ' 第 ' + t + ' 帧')
+              if (!value) throw Error('解码失败，片段 ' + s.id + ' 第 ' + Math.floor(times[i]) + ' 帧')
               samples.set(key, value)
             }
-            compose(ctx, s.layers, t, (l) =>
+            compose(ctx, s.layers, times[i], (l) =>
               l.type === 'video' ? samples.get(sourceKey(l)) : images.get(l.file),
             )
-            await track.add(frame / FPS, 1 / FPS)
+            await track.add(frame / fps, 1 / fps)
           } finally {
             for (const sample of samples.values()) sample.close()
           }
