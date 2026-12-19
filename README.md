@@ -23,18 +23,21 @@ node cli/vvs.js open ~/videos/my-paper      # 编辑任意工程
 | `vvs init <dir>` | 新建空白工程 |
 | `vvs validate [dir]` | 校验 `project.json`，检查素材是否齐全 |
 | `vvs info [dir]` | 列出章节、片段、时长 |
-| `vvs context [dir]` | 输出编辑器当前的片段、帧号、选中图层 |
-| `vvs render [dir]` | 渲染画面为 PNG：`--scene B02 --count 6` 出拼图，`--at 00:10:00` 或 `--at current` 出单帧 |
+| `vvs setup [dir]` | 在工程里写入给 agent 的说明（`AGENTS.md`、`CLAUDE.md`），`open` 和 `init` 会自动执行 |
+| `vvs context [dir]` | 输出编辑器当前的片段、帧号、选中图层、标记 |
+| `vvs marks [dir]` | 列出画面上的标记；`--remove m2` 或 `--clear` 删除 |
+| `vvs render [dir]` | 渲染画面为 PNG：`--scene B02 --count 6` 出拼图，`--at 00:10:00`、`--at current`、`--mark m2` 出单帧；标记会画在图上 |
 
 ## 和 agent 一起用
 
-编辑器开着时，在工程目录里打开 Claude Code 或 Codex，告诉它工程格式在 `docs/project-format.md`，然后直接提需求。
+`vvs open` 会在工程目录里写入 `AGENTS.md` 和 `CLAUDE.md`（只管理其中带 `vvs:start` 标记的那一段）。之后在工程目录里打开 Claude Code 或 Codex，它们会自动读到这些命令和工作流程，不需要你再交代。
 
-1. **说"这个"就行**：编辑器会把当前片段、帧号、选中图层实时写到 `.studio/context.json`。你在编辑器里选中一个箭头，再说"让它跟着机器人的脚走"，agent 运行 `vvs context` 就知道是哪个箭头。
-2. **agent 自己看画面**：`vvs render` 用和导出相同的绘制代码渲染 PNG，agent 改完可以自己检查位置对不对。
-3. **编辑器自动刷新**：agent 写入 `project.json` 后编辑器立即更新，⌘Z 可以撤销 agent 的修改。如果你这边有未保存的修改，编辑器会问你保留哪一份。
+1. **"这个"**：在编辑器里选中一个图层，再在终端说"把这个往右移"。agent 运行 `vvs context` 就知道你选中了哪个图层。
+2. **"这里"**：点画布上方的"标记"按钮（或按 M），在画面上点一下放一个点，拖动框出一块区域，可以顺手写一句备注。标记带编号，记录在当前帧；agent 用 `vvs marks` 读取，你可以直接说"箭头指到标记 1"。
+3. **agent 自己看画面**：`vvs render` 用和导出相同的绘制代码渲染 PNG，并把你的标记画在图上，agent 改完可以自己核对位置。
+4. **编辑器自动刷新**：agent 写入 `project.json` 后编辑器立即更新，⌘Z 可以撤销 agent 的修改。agent 处理完标记后会删掉，编辑器里的标记也同步消失。
 
-建议让 agent 按这个顺序工作：`vvs context` → 修改 `project.json` → `vvs validate` → `vvs render` 自查。
+标记只存在 `.studio/marks.json` 里，不会进入导出的视频。
 
 ## 在编辑器里操作
 
@@ -52,6 +55,7 @@ node cli/vvs.js open ~/videos/my-paper      # 编辑任意工程
 | 空格 | 播放或暂停 |
 | ← / →，Shift + ← / → | 逐帧或逐秒移动 |
 | T / G / V | 文字、辅助线、对照原片（需要设置 `reference`） |
+| M / Esc | 进入或退出标记模式 |
 | K / S | 关键帧、按时间码拆分 |
 | ⌘ / Ctrl + 滚轮 | 缩放时间轴 |
 | ⌘D / Delete | 复制或删除 |

@@ -10,7 +10,9 @@ my-video/
   exports/       导出的 MP4（不进 git）
   backups/       每次保存前的上一版 project.json（不进 git）
   .studio/       编辑器和 agent 的临时数据（不进 git）
-    context.json   编辑器当前的片段、帧号、选中图层，用 vvs context 查看
+    context.json   编辑器当前的片段、帧号、选中图层和标记，用 vvs context 查看
+    marks.json     用户放在画面上的标记，用 vvs marks 查看
+                   { id: "m1", scene, frame（片段内帧号）, x, y, [w, h], note }，有 w/h 的是框，没有的是点
     renders/       vvs render 的默认输出目录
 ```
 

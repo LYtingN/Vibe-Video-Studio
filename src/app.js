@@ -40,6 +40,7 @@ async function request(url, body) {
 }
 let { project, revision, folder } = await request('/api/project')
 validate(project)
+let { marks } = await request('/api/marks')
 // Canvas does not repaint automatically when a font finishes loading.
 await document.fonts.load('600 60px "Source Sans 3"').catch(() => toast('封面字体加载失败，预览使用备用字体'))
 let index = indexScenes(project),
@@ -160,9 +161,18 @@ function applyDisk(data) {
   refresh()
   toast('已载入外部修改，⌘Z 可撤销')
 }
-new EventSource('/api/events').addEventListener('project', (e) => {
+const events = new EventSource('/api/events')
+events.addEventListener('project', (e) => {
   disk = JSON.parse(e.data).revision
   syncFromDisk()
+})
+// Agents resolve marks by editing or clearing .studio/marks.json.
+events.addEventListener('marks', async () => {
+  const next = (await request('/api/marks').catch(() => ({ marks }))).marks
+  if (JSON.stringify(next) === JSON.stringify(marks)) return
+  marks = next
+  drawMarks()
+  shareContext()
 })
 // Share what the person is looking at with agents through .studio/context.json.
 let contextTimer
@@ -192,6 +202,7 @@ function shareContext() {
           }
         : null,
       visibleLayers: scene.layers.filter((o) => active(o, local)).map((o) => ({ id: o.id, name: o.name, type: o.type })),
+      marks: marks.map(describeMark),
     }
     fetch('/api/context', { method: 'POST', headers: { 'X-Studio': 'vvs' }, body: JSON.stringify(context) }).catch(
       () => {},
@@ -241,6 +252,7 @@ function props() {
   button('delete').disabled = !!layer()?.locked
 }
 function time() {
+  drawMarks()
   button('split').disabled = local === 0
   $('#clock').textContent = tc(frame)
   $('#duration').textContent = '/ ' + tc(index.total)
@@ -444,6 +456,114 @@ function copyScene() {
   s.name += ' 副本'
   s.layers.forEach((l) => (l.id = uid()))
   return s
+}
+// Marks: points or boxes the person drops on a frame to show an agent "here". They live in
+// .studio/marks.json, outside the project, and are drawn over the canvas, never exported.
+let marking = false
+const markNumber = (m) => +m.id.slice(1)
+function describeMark(m) {
+  const o = index.list.find((it) => it.s.id === m.scene)
+  return {
+    ...m,
+    ...(o && { global: o.start + m.frame, timecode: tc(o.start + m.frame) }),
+    kind: m.w != null ? 'box' : 'point',
+  }
+}
+function saveMarks() {
+  fetch('/api/marks', { method: 'POST', headers: { 'X-Studio': 'vvs' }, body: JSON.stringify({ marks }) }).catch(
+    () => toast('标记保存失败'),
+  )
+  drawMarks()
+  shareContext()
+}
+function drawMarks() {
+  const pct = (v, total) => (v / total) * 100 + '%'
+  button('clearMarks').hidden = !marks.length
+  button('mark').querySelector('span').textContent = marks.length ? '标记 ' + marks.length : '标记'
+  $('#marks').innerHTML = marks
+    .filter((m) => m.scene === scene.id)
+    .map((m) => {
+      const box = m.w != null
+      const style = box
+        ? 'left:' + pct(m.x, W) + ';top:' + pct(m.y, H) + ';width:' + pct(m.w, W) + ';height:' + pct(m.h, H)
+        : 'left:' + pct(m.x, W) + ';top:' + pct(m.y, H)
+      return (
+        '<div class="mark ' + (box ? 'box' : 'pin') + (m.frame === local ? ' exact' : '') + '" style="' + style + '">' +
+        '<b data-do="gomark" data-for="' + m.id + '" title="跳到标记所在帧（第 ' + m.frame + ' 帧）">' + markNumber(m) + '</b>' +
+        (m.note ? '<span>' + esc(m.note) + '</span>' : '') +
+        '<button data-do="unmark" data-for="' + m.id + '" title="删除标记">×</button></div>'
+      )
+    })
+    .join('')
+}
+function setMarking(value) {
+  marking = value
+  button('mark').classList.toggle('active', value)
+  screen.classList.toggle('marking', value)
+  if (value) {
+    compare(false)
+    select('')
+    toast('在画面上点击放置标记，拖动可框选区域。Esc 退出')
+  }
+}
+function startMark(e) {
+  pause()
+  const clampPoint = ([x, y]) => [clamp(Math.round(x), 0, W), clamp(Math.round(y), 0, H)]
+  const [x0, y0] = clampPoint(point(e))
+  let box = null
+  const ghost = document.createElement('div')
+  ghost.className = 'mark box ghost'
+  gesture(
+    e,
+    (ev) => {
+      const [x1, y1] = clampPoint(point(ev))
+      if (Math.abs(x1 - x0) < 12 && Math.abs(y1 - y0) < 12) return
+      box = { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) }
+      Object.assign(ghost.style, {
+        left: (box.x / W) * 100 + '%',
+        top: (box.y / H) * 100 + '%',
+        width: (box.w / W) * 100 + '%',
+        height: (box.h / H) * 100 + '%',
+      })
+      if (!ghost.isConnected) $('#marks').append(ghost)
+    },
+    () => {
+      ghost.remove()
+      const id = 'm' + (Math.max(0, ...marks.map(markNumber)) + 1)
+      const m = { id, scene: scene.id, frame: local, ...(box || { x: x0, y: y0 }), note: '', createdAt: new Date().toISOString() }
+      marks.push(m)
+      saveMarks()
+      askNote(m)
+    },
+  )
+}
+// An optional one-line note, typed right where the mark was dropped.
+function askNote(m) {
+  const input = document.createElement('input')
+  input.className = 'marknote'
+  input.placeholder = '备注（可选），回车确定'
+  input.style.left = (m.x / W) * 100 + '%'
+  input.style.top = ((m.y + (m.h || 0)) / H) * 100 + '%'
+  $('#marks').append(input)
+  input.focus()
+  let done = false
+  const finish = (keep) => {
+    if (done) return
+    done = true
+    if (keep && input.value.trim()) {
+      m.note = input.value.trim().slice(0, 300)
+      saveMarks()
+    }
+    input.remove()
+    drawMarks()
+  }
+  input.onkeydown = (e) => {
+    e.stopPropagation()
+    if (e.key === 'Enter') finish(true)
+    if (e.key === 'Escape') finish(false)
+  }
+  input.onblur = () => finish(true)
+  input.onpointerdown = (e) => e.stopPropagation()
 }
 // Split at a typed time. The target is the selected layer when there is one, otherwise the scene.
 function splitDialog() {
@@ -895,6 +1015,21 @@ async function action(a, el) {
       return history(redo, undo)
     case 'help':
       return help()
+    case 'mark':
+      return setMarking(!marking)
+    case 'unmark':
+      marks = marks.filter((m) => m.id !== el.dataset.for)
+      return saveMarks()
+    case 'clearMarks':
+      if (!confirm('清除全部 ' + marks.length + ' 个标记？')) return
+      marks = []
+      return saveMarks()
+    case 'gomark': {
+      const m = marks.find((it) => it.id === el.dataset.for)
+      const o = m && index.list.find((it) => it.s.id === m.scene)
+      if (o) seek(o.start + m.frame, true)
+      return
+    }
     case 'guides':
       $('#guides').hidden = !$('#guides').hidden
       button(a).classList.toggle('active', !$('#guides').hidden)
@@ -1135,6 +1270,7 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (e.altKey) return
+  if (k === 'escape' && marking) return setMarking(false)
   const a = cmd
     ? { z: e.shiftKey ? 'redo' : 'undo', y: 'redo', d: 'copy' }[k]
     : {
@@ -1144,6 +1280,7 @@ document.addEventListener('keydown', (e) => {
         v: 'compare',
         g: 'guides',
         t: 'text',
+        m: 'mark',
         delete: 'delete',
         backspace: 'delete',
         escape: 'sceneProps',
@@ -1190,6 +1327,8 @@ function hit(e) {
 }
 screen.onpointerdown = (e) => {
   if (e.button !== 0 || comparing) return
+  if (e.target.closest('.mark, .marknote')) return
+  if (marking) return startMark(e)
   pause()
   const corner = e.target.dataset.corner
   const l = corner ? layer() : hit(e)

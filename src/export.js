@@ -106,7 +106,41 @@ export async function encode(project, selection, height, progress, signal) {
 
 // Draw chosen frames of one scene exactly as the export would and lay them out as a labelled
 // contact sheet (a single frame is returned unlabelled). Used by `vvs render` so agents can see.
-export async function renderSheet(project, sceneId, frames, height, global) {
+// Marks are drawn on renders (solid on their own frame, dashed elsewhere) so an agent can check
+// its edit against the spot the person pointed at.
+function drawMarks(ctx, marks, t) {
+  // Shapes first, then labels, so no outline crosses another mark's text.
+  for (const m of marks) {
+    ctx.save()
+    ctx.globalAlpha = m.frame === t ? 1 : 0.55
+    ctx.setLineDash(m.frame === t ? [] : [14, 10])
+    for (const [color, width] of [['#ffffff', 9], ['#ff453a', 5]]) {
+      ctx.strokeStyle = color
+      ctx.lineWidth = width
+      ctx.beginPath()
+      if (m.w != null) ctx.rect(m.x, m.y, m.w, m.h)
+      else ctx.arc(m.x, m.y, 22, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+  for (const m of marks) {
+    ctx.save()
+    ctx.globalAlpha = m.frame === t ? 1 : 0.7
+    const label = m.id.slice(1) + (m.note ? ' ' + m.note : '')
+    ctx.font = '700 30px ui-monospace, Menlo, "PingFang SC", sans-serif'
+    const lx = m.w != null ? m.x : m.x + 30,
+      ly = m.w != null ? Math.max(0, m.y - 44) : m.y - 20
+    ctx.fillStyle = '#ff453a'
+    ctx.fillRect(lx, ly, ctx.measureText(label).width + 20, 40)
+    ctx.fillStyle = '#ffffff'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, lx + 10, ly + 21)
+    ctx.restore()
+  }
+}
+
+export async function renderSheet(project, sceneId, frames, height, global, marks = []) {
   const scene = project.scenes.find((s) => s.id === sceneId)
   if (!scene) throw Error('找不到片段 ' + sceneId)
   await ensureFonts([scene])
@@ -140,6 +174,7 @@ export async function renderSheet(project, sceneId, frames, height, global) {
           samples.set(sourceKey(l), sample)
         }
         compose(ctx, scene.layers, t, (l) => (l.type === 'video' ? samples.get(sourceKey(l)) : images.get(l.file)))
+        drawMarks(ctx, marks, t)
       } finally {
         for (const sample of samples.values()) sample.close()
       }

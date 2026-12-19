@@ -281,7 +281,7 @@ header {
   border-bottom: 1px solid var(--border);
   gap: 4px;
 }
-.mark {
+.logo {
   width: 22px;
   height: 22px;
   margin-right: 4px;
@@ -765,6 +765,129 @@ h4 button[data-compact],
   background: var(--accent);
   left: 3px;
   top: 9px;
+}
+/* Marks sit over the canvas in the same 1920 × 1080 percentage space. Red reads on any footage. */
+#screen.marking,
+#screen.marking #canvas {
+  cursor: crosshair;
+}
+#marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --mark: #ff453a;
+}
+.mark {
+  position: absolute;
+  opacity: 0.5;
+}
+.mark.exact,
+.mark.ghost {
+  opacity: 1;
+}
+.mark.pin {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border: 2.5px solid var(--mark);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.5px #fff,
+    inset 0 0 0 1.5px #fff;
+}
+.mark.pin:after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  background: var(--mark);
+  border-radius: 50%;
+}
+.mark.box {
+  border: 2px dashed var(--mark);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8);
+}
+.mark.box.exact {
+  border-style: solid;
+}
+.mark b,
+.mark span,
+.mark button {
+  position: absolute;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+.mark b,
+.mark span {
+  z-index: 1;
+}
+.mark b {
+  left: -2px;
+  top: -24px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  font: 700 11px var(--mono);
+  color: #fff;
+  background: var(--mark);
+  border-radius: 10px;
+  border: 1.5px solid #fff;
+  cursor: pointer;
+}
+.mark.pin b {
+  left: 16px;
+  top: -16px;
+}
+.mark span {
+  left: 22px;
+  top: -24px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+  border-radius: 3px;
+}
+.mark.pin span {
+  left: 40px;
+  top: -16px;
+}
+.mark button {
+  right: -10px;
+  top: -10px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+  color: #fff;
+  background: #333;
+  border: 1px solid #fff;
+  opacity: 0;
+}
+.mark:hover button,
+.mark button:focus-visible {
+  opacity: 1;
+}
+.mark button:hover:not(:disabled) {
+  background: var(--mark);
+  color: #fff;
+}
+.marknote {
+  position: absolute;
+  pointer-events: auto;
+  width: 240px !important;
+  margin-top: 8px;
+  box-shadow: var(--shadow);
 }
 #comparing {
   position: absolute;

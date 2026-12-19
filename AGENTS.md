@@ -6,9 +6,9 @@
 
 | 路径 | 作用 |
 |---|---|
-| `cli/vvs.js` | 命令行入口：`open` `init` `validate` `info` `context` `render` |
-| `server.js` | 本地服务，`startServer({ project, port })`：界面文件来自本仓库，`/media` `/thumbs` `/exports` `/backups` 和 `project.json` 来自工程目录。`/api/events` 用 SSE 推送 project.json 的变化；`/api/context` 写入 `.studio/context.json` |
-| `index.html`, `src/app.js` | 编辑器界面和交互状态：实时同步、共享上下文、拆分对话框、面板拖动、主题 |
+| `cli/vvs.js` | 命令行入口：`open` `init` `setup` `validate` `info` `context` `marks` `render`；`setup` 写入工程里给 agent 的说明，只管理 `vvs:start` 到 `vvs:end` 之间的内容 |
+| `server.js` | 本地服务，`startServer({ project, port })`：界面文件来自本仓库，`/media` `/thumbs` `/exports` `/backups` 和 `project.json` 来自工程目录。`/api/events` 用 SSE 推送 project.json 的变化；`/api/context` 写入 `.studio/context.json`；`/api/marks` 读写 `.studio/marks.json`，它的变化也会推送 |
+| `index.html`, `src/app.js` | 编辑器界面和交互状态：实时同步、共享上下文、标记、拆分对话框、面板拖动、主题 |
 | `src/theme.js` | 首次绘制前设置 `data-theme`，避免主题闪烁 |
 | `src/studio.css` | 所有颜色都来自 `:root[data-theme]` 里的变量，对应 VS Code 的 Dark Modern 和 Light Modern；新增样式不要写死颜色 |
 | `src/headless.html` | `vvs render` 用的空白页面 |

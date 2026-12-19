@@ -173,6 +173,46 @@ try {
   assert.notEqual(await page.evaluate(() => document.documentElement.dataset.theme), theme)
   console.log('Wheel zoom, panel resize and theme toggle OK')
 
+  // Marks: click drops a numbered point (with an optional note), a drag drops a box.
+  const marksFile = dir + '/.studio/marks.json'
+  const readMarks = () => (fs.existsSync(marksFile) ? JSON.parse(fs.readFileSync(marksFile)).marks : [])
+  const until = async (check, what) => {
+    for (let i = 0; !check(); i++) {
+      assert(i < 40, what)
+      await page.waitForTimeout(100)
+    }
+  }
+  await cmd('mark')
+  assert(await loc('#screen.marking').isVisible())
+  const view = await canvas.boundingBox()
+  await page.mouse.click(view.x + view.width * 0.25, view.y + view.height * 0.6)
+  await loc('.marknote').fill('机器人的脚')
+  await page.keyboard.press('Enter')
+  await page.mouse.move(view.x + view.width * 0.6, view.y + view.height * 0.3)
+  await page.mouse.down()
+  await page.mouse.move(view.x + view.width * 0.8, view.y + view.height * 0.5, { steps: 5 })
+  await page.mouse.up()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  assert(!(await loc('#screen.marking').count()))
+  await until(() => readMarks().length === 2 && readMarks()[0].note, 'marks.json was not written')
+  const [pin, region] = readMarks()
+  assert.equal(pin.note, '机器人的脚')
+  assert(Math.abs(pin.x - 480) < 4 && Math.abs(pin.y - 648) < 4 && pin.w == null)
+  assert(Math.abs(region.w - 384) < 6 && Math.abs(region.h - 216) < 6)
+  assert.equal(await page.locator('#marks .mark').count(), 2)
+  await until(() => readContext().marks?.length === 2, 'marks missing from context.json')
+  assert.equal(readContext().marks[1].kind, 'box')
+  // An agent resolves a mark from the terminal; the editor drops it.
+  execFileSync(process.execPath, ['cli/vvs.js', 'marks', dir, '--remove', 'm1'])
+  await page.waitForFunction(() => document.querySelectorAll('#marks .mark').length === 1)
+  const markShot = JSON.parse(execFileSync(process.execPath, ['cli/vvs.js', 'render', dir, '--mark', 'm2'], { encoding: 'utf8' }))
+  assert.equal(fs.readFileSync(markShot.file).readUInt32BE(16), 1280)
+  assert.equal(markShot.frames[0].local, region.frame)
+  await cmd('clearMarks')
+  await until(() => readMarks().length === 0, 'marks were not cleared')
+  console.log('Marks: point with note, box, context, CLI removal, render OK')
+
   await cmd('rect')
   await cmd('copy')
   await cmd('delete')

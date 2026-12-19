@@ -10,7 +10,7 @@
   </head>
   <body>
     <header>
-      <img class="mark" src="/src/logo.svg" alt="" /><b class="brand">Vibe Video Studio</b>
+      <img class="logo" src="/src/logo.svg" alt="" /><b class="brand">Vibe Video Studio</b>
       <i class="divider"></i>
       <details id="projectMenu">
         <summary>
@@ -55,6 +55,9 @@
           <button data-do="rect" data-icon="square" title="添加矩形">矩形</button>
           <button data-do="ellipse" data-icon="circle" title="添加椭圆">椭圆</button>
           <button data-do="media" data-icon="image-plus" title="添加图片或视频">素材</button>
+ <i class="divider"></i>
+          <button data-do="mark" data-icon="map-pin" title="在画面上放标记，告诉 agent 指的是哪里 M"><span>标记</span></button>
+          <button data-do="clearMarks" data-icon="eraser" title="清除全部标记" hidden></button>
           <div class="spacer"></div>
           <button data-do="guides" title="构图辅助线 G" data-icon="grid-3x3"></button>
           <button data-do="compare" title="对照 reference 原片 V" data-icon="columns-2">原片</button>
@@ -63,6 +66,7 @@
           <div id="screen">
             <canvas id="canvas" width="1920" height="1080"></canvas>
             <div id="guides" hidden></div>
+            <div id="marks"></div>
             <div id="box" hidden>
               <i data-corner="nw"></i><i data-corner="ne"></i><i data-corner="sw"></i><i data-corner="se"></i
               ><i data-corner="rotate"></i>

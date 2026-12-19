@@ -34,26 +34,41 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
   const root = fs.realpathSync(path.resolve(dir))
   const file = (...p) => path.join(root, ...p)
   if (!fs.existsSync(file('project.json'))) throw Error('找不到 ' + file('project.json'))
-  // Editors subscribe to /api/events. Any write to project.json, by the editor or an agent,
-  // is announced with its revision so a stale editor can reload or ask what to keep.
+  // Editors subscribe to /api/events. Any write to project.json or .studio/marks.json, by the
+  // editor or an agent, is announced with its revision so a stale editor can reload.
   const clients = new Set()
-  let announced = hash(fs.readFileSync(file('project.json'))),
-    pending
-  const announce = () => {
-    clearTimeout(pending)
-    pending = setTimeout(() => {
-      let revision
-      try {
-        revision = hash(fs.readFileSync(file('project.json')))
-      } catch {
-        return
-      }
-      if (revision === announced) return
-      announced = revision
-      for (const res of clients) res.write('event: project\ndata: ' + JSON.stringify({ revision }) + '\n\n')
+  const revisionOf = (rel) => {
+    try {
+      return hash(fs.readFileSync(file(rel)))
+    } catch {
+      return null
+    }
+  }
+  fs.mkdirSync(file('.studio'), { recursive: true })
+  const watched = { 'project.json': 'project', '.studio/marks.json': 'marks' }
+  const announced = {},
+    pending = {}
+  for (const rel in watched) announced[rel] = revisionOf(rel)
+  const announce = (rel) => {
+    clearTimeout(pending[rel])
+    pending[rel] = setTimeout(() => {
+      const revision = revisionOf(rel)
+      if (revision === announced[rel] || (revision === null && rel === 'project.json')) return
+      announced[rel] = revision
+      for (const res of clients) res.write('event: ' + watched[rel] + '\ndata: ' + JSON.stringify({ revision }) + '\n\n')
     }, 120)
   }
-  const watcher = fs.watch(root, (_, name) => name === 'project.json' && announce())
+  const watchers = [
+    fs.watch(root, (_, name) => name === 'project.json' && announce('project.json')),
+    fs.watch(file('.studio'), (_, name) => name === 'marks.json' && announce('.studio/marks.json')),
+  ]
+  const readMarks = () => {
+    try {
+      return JSON.parse(fs.readFileSync(file('.studio', 'marks.json'))).marks || []
+    } catch {
+      return []
+    }
+  }
   const server = http.createServer(async (req, res) => {
     const json = (obj, status = 200) => {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -114,6 +129,21 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
           fs.renameSync(tmp, file('.studio', 'context.json'))
           return json({ ok: true })
         }
+        // Points and boxes the person drops on the canvas for an agent to act on.
+        if (url === '/api/marks') {
+          let size = 0
+          const parts = []
+          for await (const part of req) {
+            if ((size += part.length) > 262144) fail(413, '标记超出限制')
+            parts.push(part)
+          }
+          const { marks } = JSON.parse(Buffer.concat(parts))
+          if (!Array.isArray(marks)) fail(400, '标记格式不正确')
+          const tmp = file('.studio', 'marks.' + randomUUID() + '.tmp')
+          fs.writeFileSync(tmp, JSON.stringify({ marks }, null, 2) + '\n')
+          fs.renameSync(tmp, file('.studio', 'marks.json'))
+          return json({ ok: true })
+        }
         if (url === '/api/export' || url === '/api/import') {
           const out = url === '/api/export'
           const folder = out ? 'exports' : 'media/imports'
@@ -146,6 +176,7 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
         req.on('close', () => clients.delete(res))
         return
       }
+      if (url === '/api/marks') return json({ marks: readMarks() })
       if (url === '/api/project') {
         const data = fs.readFileSync(file('project.json'))
         return json({ revision: hash(data), project: JSON.parse(data), folder: path.basename(root) })
@@ -186,8 +217,8 @@ export function startServer({ project: dir, port = 4317, log = console.log }) {
     }
   })
   server.on('close', () => {
-    watcher.close()
-    clearTimeout(pending)
+    for (const w of watchers) w.close()
+    for (const t of Object.values(pending)) clearTimeout(t)
   })
   // Open event streams would otherwise keep close() waiting forever.
   const close = server.close.bind(server)

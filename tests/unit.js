@@ -58,7 +58,13 @@ try {
   cli('init', tmp + '/blank', '--name', 'Blank')
   assert.match(cli('validate', tmp + '/blank'), /工程有效/)
   assert.match(cli('info', example), /B02/)
-  console.log('CLI: init, validate, info OK')
+  // setup owns only its marked block in AGENTS.md and is idempotent.
+  assert.match(fs.readFileSync(tmp + '/blank/AGENTS.md', 'utf8'), /vvs context/)
+  assert.equal(fs.readFileSync(tmp + '/blank/CLAUDE.md', 'utf8'), '@AGENTS.md\n')
+  fs.writeFileSync(tmp + '/blank/AGENTS.md', '# My notes\n\n' + fs.readFileSync(tmp + '/blank/AGENTS.md', 'utf8'))
+  assert.equal(cli('setup', tmp + '/blank'), '')
+  assert.match(fs.readFileSync(tmp + '/blank/AGENTS.md', 'utf8'), /^# My notes[\s\S]*vvs:end -->\n$/)
+  console.log('CLI: init, validate, info, setup OK')
 
   const { server, url } = await startServer({ project: example, port: 0, log: () => {} })
   try {
@@ -101,7 +107,25 @@ try {
     assert.equal((await post(JSON.stringify({ scene: { id: 'B01' } }))).status, 200)
     assert.equal(JSON.parse(fs.readFileSync(copy + '/.studio/context.json')).scene.id, 'B01')
     assert.match(cli('context', copy), /"B01"/)
-    console.log('Live sync events, shared context OK')
+    // Marks round-trip through the API and the CLI, and CLI edits are announced to editors.
+    const mark = { id: 'm1', scene: 'B02', frame: 12, x: 400, y: 300, note: '箭头指这里' }
+    const putMarks = (marks) =>
+      fetch(live.url + '/api/marks', { method: 'POST', body: JSON.stringify({ marks }), headers: { 'X-Studio': 'vvs', Origin: live.url } })
+    assert.equal((await putMarks([mark, { ...mark, id: 'm2', w: 100, h: 50 }])).status, 200)
+    assert.equal((await (await fetch(live.url + '/api/marks')).json()).marks.length, 2)
+    const listed = JSON.parse(cli('marks', copy))
+    assert.equal(listed[0].timecode, '00:07:12')
+    const markEvents = (await fetch(live.url + '/api/events')).body.getReader()
+    cli('marks', copy, '--remove', 'm1')
+    let text = ''
+    const deadline = Date.now() + 3000
+    while (!text.includes('event: marks') && Date.now() < deadline) text += new TextDecoder().decode((await markEvents.read()).value)
+    assert.match(text, /event: marks/)
+    markEvents.cancel()
+    assert.deepEqual((await (await fetch(live.url + '/api/marks')).json()).marks.map((m) => m.id), ['m2'])
+    cli('marks', '--clear', copy)
+    assert.deepEqual(JSON.parse(cli('marks', copy)), [])
+    console.log('Live sync events, shared context, marks OK')
   } finally {
     live.server.close()
   }
