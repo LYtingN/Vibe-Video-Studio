@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Agent-native video studio for research demo videos",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "vvs": "cli/vvs.js"

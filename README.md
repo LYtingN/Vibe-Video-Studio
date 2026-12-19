@@ -139,4 +139,4 @@ npm test            # 另加 headless Chrome 端到端测试，含导出
 
 ## 许可
 
-许可证尚未确定。字体 Source Sans 3 使用 SIL OFL（`src/SOURCE-SANS-3-LICENSE`），图标来自 Lucide（`src/LUCIDE-LICENSE`）。
+[MIT](LICENSE)。附带的字体 Source Sans 3 使用 SIL OFL（`src/SOURCE-SANS-3-LICENSE`），图标来自 Lucide（`src/LUCIDE-LICENSE`）。

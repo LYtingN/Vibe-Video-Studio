@@ -139,4 +139,4 @@ npm test            # plus headless-Chrome end-to-end tests, including export
 
 ## License
 
-Not yet chosen. The Source Sans 3 font is under the SIL OFL (`src/SOURCE-SANS-3-LICENSE`). Icons are from Lucide (`src/LUCIDE-LICENSE`).
+[MIT](LICENSE). The bundled Source Sans 3 font is under the SIL OFL (`src/SOURCE-SANS-3-LICENSE`). Icons are from Lucide (`src/LUCIDE-LICENSE`).
